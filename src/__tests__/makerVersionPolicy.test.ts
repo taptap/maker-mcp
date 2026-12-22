@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 const SCRIPT_PATH = join(process.cwd(), 'scripts', 'resolve-maker-version.js');
 
 interface FakeNpmOptions {
-  versionsMode?: 'json' | 'e404' | 'proxy-404' | 'timeout';
+  versionsMode?: 'json' | 'e404' | 'proxy-404' | 'timeout' | 'beta-only' | 'empty-no-tags';
   exactVersionMode?: 'normal' | 'proxy-404' | 'timeout' | 'empty-object';
 }
 
@@ -57,10 +57,26 @@ if (query === '@taptap/maker-mcp' && field === 'versions') {
     console.error('npm error network timeout');
     process.exit(1);
   }
+  if (versionsMode === 'beta-only' || versionsMode === 'empty-no-tags') {
+    process.exit(0);
+  }
   console.log(${JSON.stringify(versionsJson)});
   process.exit(0);
 }
-if (query === '@taptap/maker-mcp' && field.startsWith('dist-tags.')) {
+if (query === '@taptap/maker-mcp@beta' && field === 'versions') {
+  if (versionsMode === 'beta-only') {
+    console.log(${JSON.stringify(versionsJson)});
+    process.exit(0);
+  }
+  process.exit(0);
+}
+if ((query === '@taptap/maker-mcp@alpha' || query === '@taptap/maker-mcp@next') && field === 'versions') {
+  process.exit(0);
+}
+if ((query === '@taptap/maker-mcp' || query === '@taptap/maker-mcp@beta') && field.startsWith('dist-tags.')) {
+  if (versionsMode === 'beta-only' && query === '@taptap/maker-mcp') {
+    process.exit(0);
+  }
   if (failDistTagQuery) {
     console.error('npm ERR! network timeout while fetching dist-tag');
     process.exit(1);
@@ -515,5 +531,51 @@ describe('Maker publish version policy', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toMatch(/Failed to verify whether|Unexpected JSON payload/);
     }
+  });
+
+  it('resolves next beta and first latest when package only has beta dist-tag and no latest yet', () => {
+    const nextBeta = runResolver({
+      PATH: createFakeNpm(
+        '1.0.0-beta.1',
+        ['1.0.0-beta.1'],
+        JSON.stringify(['1.0.0-beta.1']),
+        undefined,
+        false,
+        { versionsMode: 'beta-only' }
+      ),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'beta',
+      GITHUB_REF_NAME: 'dev/1.0.0',
+    });
+    expect(nextBeta.status).toBe(0);
+    expect(nextBeta.stdout).toContain(
+      'Current online @taptap/maker-mcp@beta version: 1.0.0-beta.1'
+    );
+    expect(nextBeta.stdout).toContain('Resolved @taptap/maker-mcp version: 1.0.0-beta.2');
+
+    const firstLatest = runResolver({
+      PATH: createFakeNpm(
+        '',
+        ['1.0.0-beta.1'],
+        JSON.stringify(['1.0.0-beta.1']),
+        undefined,
+        false,
+        { versionsMode: 'beta-only' }
+      ),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'latest',
+      GITHUB_REF_NAME: 'main',
+    });
+    expect(firstLatest.status).toBe(0);
+    expect(firstLatest.stdout).toContain('Resolved @taptap/maker-mcp version: 1.0.0');
+
+    const emptyNoTags = runResolver({
+      PATH: createFakeNpm('', [], '[]', undefined, false, { versionsMode: 'empty-no-tags' }),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'beta',
+      GITHUB_REF_NAME: 'dev/first-beta',
+    });
+    expect(emptyNoTags.status).toBe(1);
+    expect(emptyNoTags.stderr).toContain('Failed to parse published versions JSON');
   });
 });
