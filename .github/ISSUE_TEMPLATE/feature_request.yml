@@ -1,0 +1,18 @@
+name: 功能建议 / Feature Request
+description: 提出 TapTap Maker MCP 的新能力或体验改进建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      placeholder: "描述你在开发 Maker 游戏时遇到的问题或需求"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      placeholder: "描述你期望的 CLI / MCP / 工作台体验"
+    validations:
+      required: true

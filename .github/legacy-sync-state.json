@@ -1,0 +1,21 @@
+{
+  "source_repo": "taptap/instant-games-open-mcp",
+  "source_branch": "main",
+  "last_synced_sha": "93b98894bdbe0b37e922756bf0c593bc4a26bdd1",
+  "cutoff_date": "2026-12-31",
+  "exclude_paths": [
+    "legacy/**",
+    "native/**",
+    "bin/instant-games-open-mcp",
+    "bin/taptap-mcp-proxy",
+    "config/maker-version-policy.json",
+    "package.json",
+    "package-lock.json",
+    ".github/workflows/release.yml",
+    ".github/workflows/build-native.yml"
+  ],
+  "exclude_commit_markers": [
+    "[no-sync]",
+    "chore(maker): update maker version policy"
+  ]
+}

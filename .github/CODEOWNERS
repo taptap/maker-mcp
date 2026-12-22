@@ -1,0 +1,11 @@
+# 代码所有者
+# 后续可在 taptap 组织建立专门的 Maker 维护者 Team 后统一替换。
+
+* @liangdong-ttm @MikotoZero
+
+/.github/ @liangdong-ttm @MikotoZero
+/config/ @liangdong-ttm @MikotoZero
+/scripts/ @liangdong-ttm @MikotoZero
+/package.json @liangdong-ttm @MikotoZero
+/packages/maker-canvas/ @liangdong-ttm @MikotoZero
+/packages/maker-ui-editor/ @liangdong-ttm @MikotoZero

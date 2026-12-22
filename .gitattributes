@@ -1,0 +1,8 @@
+# Enforce LF line endings for cross-platform consistency
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Generated esbuild bundles include whitespace from bundled dependencies
+plugins/taptap-maker/dist/maker.js -whitespace
+plugins/workbuddy/taptap-maker/dist/maker.js -whitespace

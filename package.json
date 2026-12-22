@@ -1,0 +1,69 @@
+{
+  "name": "@taptap/maker-mcp",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "TapTap Maker local development CLI, MCP server, Workbench & Editor toolchain",
+  "main": "dist/maker.js",
+  "bin": {
+    "taptap-maker": "bin/taptap-maker",
+    "taptap-maker-mcp": "bin/taptap-maker"
+  },
+  "exports": {
+    ".": "./dist/maker.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin/taptap-maker",
+    "dist/maker.js",
+    "skills/",
+    "docs/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build-cross-platform.js --skip-server --skip-proxy --skip-native",
+    "start": "node bin/taptap-maker",
+    "dev": "tsx watch src/maker/index.ts",
+    "test": "jest",
+    "lint": "eslint --no-error-on-unmatched-pattern \"src/**/*.ts\" \"packages/maker-canvas/src/**/*.ts\"",
+    "lint:fix": "eslint --no-error-on-unmatched-pattern \"src/**/*.ts\" \"packages/maker-canvas/src/**/*.ts\" --fix",
+    "format": "prettier --write --no-error-on-unmatched-pattern \"src/**/*.ts\" \"packages/maker-canvas/src/**/*.ts\"",
+    "format:check": "prettier --check --no-error-on-unmatched-pattern \"src/**/*.ts\" \"packages/maker-canvas/src/**/*.ts\" --end-of-line auto",
+    "maker:canvas:check": "tsc -p packages/maker-canvas/tsconfig.domain.json && tsc -p packages/maker-canvas/tsconfig.json",
+    "maker:canvas:build": "node scripts/build-maker-canvas.mjs",
+    "maker:ui-editor:build": "node scripts/build-maker-ui-editor.mjs",
+    "maker:shared:build": "node scripts/build-maker-shared.mjs",
+    "maker:api-surface:update": "node scripts/maker-api-surface.mjs --write",
+    "maker:codex-plugin:prepare": "node scripts/prepare-maker-codex-plugin.js",
+    "maker:workbuddy-plugin:prepare": "node scripts/prepare-maker-workbuddy-plugin.js",
+    "maker:plugins:package": "node scripts/package-maker-client-plugins.js",
+    "maker:dsh-plugin:package": "node scripts/package-maker-dsh-plugin.js",
+    "maker:resources:prepare": "node scripts/maker-demo-resources.mjs optimize && node scripts/maker-demo-resources.mjs check",
+    "prepare": "husky"
+  },
+  "keywords": [
+    "taptap",
+    "maker",
+    "mcp",
+    "model-context-protocol",
+    "cli",
+    "game-development",
+    "ai-agent"
+  ],
+  "author": "TapTap Team",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.14.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taptap/maker-mcp.git"
+  },
+  "homepage": "https://github.com/taptap/maker-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/taptap/maker-mcp/issues"
+  }
+}

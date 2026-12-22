@@ -1,0 +1,16 @@
+dist/
+build/
+node_modules/
+package-lock.json
+CHANGELOG.md
+*.min.js
+*.min.css
+packages/maker-canvas/src/presets/assetPresetData.json
+packages/maker-canvas/src/presets/presetData.json
+packages/maker-canvas/src/presets/modelPresetData.json
+packages/maker-canvas/src/presets/templateModelData.json
+bin/
+.idea/
+.vscode/
+coverage/
+*.log
