@@ -29,7 +29,7 @@ npm test
 | 内置 UI 编辑器（双端共享） | `src/maker/uiEditor/web/`、`packages/maker-ui-editor/` |
 | 通用基础层（严格单向被依赖） | `src/shared/` |
 | Maker 内置 MCP Proxy | `src/mcp-proxy/` |
-| 客户端插件（Codex / WorkBuddy / DSH） | `plugins/sources/`、`packages/dsh-maker/` |
+| 客户端插件（Codex / WorkBuddy） | `plugins/sources/` |
 | 内置 Skills | `skills/` |
 
 ## 分支与提交规范

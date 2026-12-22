@@ -11,6 +11,7 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+packages/maker/
 packages/maker-canvas/dist/
 packages/maker-ui-editor/dist/
 !plugins/taptap-maker/dist/

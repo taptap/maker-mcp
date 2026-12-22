@@ -1,0 +1,454 @@
+#!/usr/bin/env node
+
+/**
+ * Resolve the @taptap/maker-mcp version for the manual publish workflow.
+ *
+ * Manual mode is only needed when specifying a target version. Auto mode keeps
+ * latest on stable patch versions and prerelease tags on tag-scoped
+ * prerelease versions, such as 0.0.17-beta.1.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+
+const PACKAGE_NAME = '@taptap/maker-mcp';
+const FIRST_BETA_VERSION = '1.0.0-beta.1';
+const NPM_VIEW_TIMEOUT_MS = 30 * 1000;
+const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+// Keep this set in sync with prerelease channels.
+const PRERELEASE_TAGS = new Set(['alpha', 'beta', 'next']);
+
+function readEnv(name, fallback = '') {
+  return process.env[name] || fallback;
+}
+
+function assertValidVersion(version) {
+  if (!VERSION_PATTERN.test(version)) {
+    throw new Error(`Invalid version: ${version}. Expected semver like 0.0.1 or 0.0.1-beta.1.`);
+  }
+}
+
+function parseVersionCore(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) {
+    throw new Error(`Invalid version core: ${version}`);
+  }
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+  };
+}
+
+function formatVersionCore(core) {
+  return `${core.major}.${core.minor}.${core.patch}`;
+}
+
+function compareVersionCore(left, right) {
+  if (left.major !== right.major) {
+    return left.major - right.major;
+  }
+  if (left.minor !== right.minor) {
+    return left.minor - right.minor;
+  }
+  return left.patch - right.patch;
+}
+
+function isStableThreeSegmentVersion(version) {
+  return /^\d+\.\d+\.\d+$/.test(version);
+}
+
+function isPrereleaseVersion(version) {
+  return version.includes('-');
+}
+
+function assertVersionMatchesTag(tag, version) {
+  const isPrerelease = isPrereleaseVersion(version);
+  if (PRERELEASE_TAGS.has(tag) && !isPrerelease) {
+    throw new Error(`Manual ${tag} publish requires a prerelease version like 0.0.1-${tag}.1.`);
+  }
+  if (PRERELEASE_TAGS.has(tag) && readPrereleaseTag(version) !== tag) {
+    throw new Error(
+      `Manual ${tag} publish requires ${tag} prerelease version like 0.0.1-${tag}.1.`
+    );
+  }
+  if (!PRERELEASE_TAGS.has(tag) && isPrerelease) {
+    throw new Error(`Manual ${tag} publish requires a stable version like 0.0.1.`);
+  }
+}
+
+function readPrereleaseTag(version) {
+  const match = /^\d+\.\d+\.\d+-([0-9A-Za-z-]+)/.exec(version);
+  return match ? match[1] : '';
+}
+
+function changesMajorOrMinor(previousVersion, nextVersion) {
+  const previous = parseVersionCore(previousVersion);
+  const next = parseVersionCore(nextVersion);
+  return previous.major !== next.major || previous.minor !== next.minor;
+}
+
+function npmView(args) {
+  return execFileSync('npm', ['view', PACKAGE_NAME, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: NPM_VIEW_TIMEOUT_MS,
+  }).trim();
+}
+
+function isStructuredNpmE404(error) {
+  if (!error || typeof error !== 'object' || !('stdout' in error)) {
+    return false;
+  }
+  const stdout = String(error.stdout || '').trim();
+  if (!stdout) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(stdout);
+    return Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      parsed.error &&
+      typeof parsed.error === 'object' &&
+      !Array.isArray(parsed.error) &&
+      parsed.error.code === 'E404'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function npmVersionExists(version) {
+  let raw;
+  try {
+    raw = execFileSync('npm', ['view', `${PACKAGE_NAME}@${version}`, 'version', '--json'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: NPM_VIEW_TIMEOUT_MS,
+    }).trim();
+  } catch (error) {
+    if (isStructuredNpmE404(error)) {
+      return false;
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to verify whether ${PACKAGE_NAME}@${version} exists on npm: ${detail}`);
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      `Unexpected non-JSON response when verifying ${PACKAGE_NAME}@${version} on npm: ${raw || '(empty)'}`
+    );
+  }
+
+  if (typeof parsed === 'string' && parsed.trim().length > 0) {
+    return true;
+  }
+  if (Array.isArray(parsed) && parsed.some((entry) => typeof entry === 'string' && entry.trim())) {
+    return true;
+  }
+  throw new Error(
+    `Unexpected JSON payload when verifying ${PACKAGE_NAME}@${version} on npm: ${raw}`
+  );
+}
+
+function readPublishedVersions() {
+  let raw;
+  try {
+    raw = npmView(['versions', '--json']);
+  } catch (error) {
+    if (isStructuredNpmE404(error)) {
+      return [];
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to query published versions for ${PACKAGE_NAME} from npm: ${detail}`);
+  }
+
+  let versions;
+  try {
+    versions = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      `Failed to parse published versions JSON for ${PACKAGE_NAME} from npm: ${raw || '(empty)'}`
+    );
+  }
+
+  if (
+    Array.isArray(versions) &&
+    versions.length > 0 &&
+    versions.every((entry) => typeof entry === 'string' && entry.trim().length > 0)
+  ) {
+    return versions;
+  }
+  if (typeof versions === 'string' && versions.trim().length > 0) {
+    return [versions];
+  }
+  throw new Error(
+    `Unexpected published versions JSON payload for ${PACKAGE_NAME} from npm: ${raw}`
+  );
+}
+
+function readCurrentDistTagVersion(tag) {
+  try {
+    // npm exits 0 with empty stdout when the package exists but the requested dist-tag is unset.
+    // Non-zero exit codes or timeouts indicate a registry query failure and must abort.
+    return npmView([`dist-tags.${tag}`]);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to query ${PACKAGE_NAME}@${tag} dist-tag from npm: ${detail}`);
+  }
+}
+
+function resolveManualVersion(currentVersion) {
+  const version = readEnv('MAKER_MANUAL_VERSION').trim();
+
+  if (!version) {
+    throw new Error('Manual mode requires MAKER_MANUAL_VERSION.');
+  }
+
+  assertValidVersion(version);
+
+  if (currentVersion) {
+    assertValidVersion(currentVersion);
+  }
+
+  return version;
+}
+
+function incrementFinalNumber(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (!match) {
+    throw new Error(
+      `auto-last-number requires a stable three-segment version like 0.0.1; got ${version}`
+    );
+  }
+  const [, major, minor, patch] = match;
+  return `${major}.${minor}.${Number(patch) + 1}`;
+}
+
+function assertStableThreeSegmentVersion(version) {
+  if (!isStableThreeSegmentVersion(version)) {
+    throw new Error(
+      `auto-last-number requires a stable three-segment version like 0.0.1; got ${version}`
+    );
+  }
+}
+
+function maxStableCore(publishedVersions) {
+  const stableVersions = publishedVersions
+    .filter(isStableThreeSegmentVersion)
+    .map((version) => parseVersionCore(version));
+
+  return stableVersions.reduce((maxCore, core) => {
+    if (!maxCore) {
+      return core;
+    }
+    return compareVersionCore(core, maxCore) > 0 ? core : maxCore;
+  }, null);
+}
+
+function maxPublishedCore(publishedVersions) {
+  const cores = publishedVersions
+    .filter((version) => VERSION_PATTERN.test(version))
+    .map((version) => parseVersionCore(version));
+
+  return cores.reduce((maxCore, core) => {
+    if (!maxCore) {
+      return core;
+    }
+    return compareVersionCore(core, maxCore) > 0 ? core : maxCore;
+  }, null);
+}
+
+function maxStableCoreForCurrentLine(currentVersion, publishedVersions) {
+  const current = parseVersionCore(currentVersion);
+  const stableVersions = publishedVersions
+    .filter(isStableThreeSegmentVersion)
+    .map((version) => ({ version, core: parseVersionCore(version) }))
+    .filter(({ core }) => core.major === current.major && core.minor === current.minor);
+
+  return stableVersions.reduce((maxCore, { core }) => {
+    if (!maxCore) {
+      return core;
+    }
+    return compareVersionCore(core, maxCore) > 0 ? core : maxCore;
+  }, null);
+}
+
+function maxStablePatchForCurrentLine(currentVersion, publishedVersions) {
+  const maxCore = maxStableCoreForCurrentLine(currentVersion, publishedVersions);
+  if (!maxCore) {
+    return currentVersion;
+  }
+  return formatVersionCore(maxCore);
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readPrereleaseNumber(version, tag, baseVersion) {
+  const pattern = new RegExp(`^${escapeRegExp(baseVersion)}-${escapeRegExp(tag)}\\.(\\d+)$`);
+  const match = pattern.exec(version);
+  return match ? Number(match[1]) : null;
+}
+
+function maxPrereleaseNumberForBase(baseVersion, tag, publishedVersions) {
+  return publishedVersions.reduce((maxNumber, version) => {
+    const prereleaseNumber = readPrereleaseNumber(version, tag, baseVersion);
+    if (prereleaseNumber === null) {
+      return maxNumber;
+    }
+    return Math.max(maxNumber, prereleaseNumber);
+  }, 0);
+}
+
+function resolveStableAutoVersion(tag, hasPublishedVersions, publishedVersions, currentVersion) {
+  if (!hasPublishedVersions) {
+    throw new Error(
+      `${PACKAGE_NAME} has no published versions. First publish must use tag=beta (${FIRST_BETA_VERSION}).`
+    );
+  }
+
+  const highestStableCore = maxStableCore(publishedVersions);
+
+  if (!currentVersion) {
+    if (highestStableCore) {
+      const next = incrementFinalNumber(formatVersionCore(highestStableCore));
+      assertValidVersion(next);
+      return next;
+    }
+    const highestAnyCore = maxPublishedCore(publishedVersions);
+    if (!highestAnyCore) {
+      throw new Error(`Cannot determine initial stable version for ${PACKAGE_NAME}@${tag}.`);
+    }
+    const next = formatVersionCore(highestAnyCore);
+    assertValidVersion(next);
+    return next;
+  }
+
+  assertValidVersion(currentVersion);
+  assertStableThreeSegmentVersion(currentVersion);
+
+  const autoBase = maxStablePatchForCurrentLine(currentVersion, publishedVersions);
+  const next = incrementFinalNumber(autoBase);
+  assertValidVersion(next);
+  return next;
+}
+
+function resolvePrereleaseAutoVersion(
+  tag,
+  hasPublishedVersions,
+  publishedVersions,
+  currentVersion
+) {
+  if (!hasPublishedVersions) {
+    if (tag === 'beta') {
+      return FIRST_BETA_VERSION;
+    }
+    throw new Error(
+      `${PACKAGE_NAME} has no published versions. First publish must use tag=beta and version=${FIRST_BETA_VERSION}.`
+    );
+  }
+
+  const highestStableCore = maxStableCore(publishedVersions);
+
+  if (!currentVersion) {
+    const nextBaseCore = highestStableCore
+      ? parseVersionCore(incrementFinalNumber(formatVersionCore(highestStableCore)))
+      : maxPublishedCore(publishedVersions);
+    if (!nextBaseCore) {
+      throw new Error(`Cannot determine initial prerelease version for ${PACKAGE_NAME}@${tag}.`);
+    }
+    const baseVersion = formatVersionCore(nextBaseCore);
+    const prereleaseNumber = maxPrereleaseNumberForBase(baseVersion, tag, publishedVersions) + 1;
+    const next = `${baseVersion}-${tag}.${prereleaseNumber}`;
+    assertValidVersion(next);
+    return next;
+  }
+
+  assertValidVersion(currentVersion);
+
+  const currentCore = parseVersionCore(currentVersion);
+  const nextBaseCore =
+    highestStableCore && compareVersionCore(highestStableCore, currentCore) >= 0
+      ? parseVersionCore(incrementFinalNumber(formatVersionCore(highestStableCore)))
+      : currentCore;
+  const baseVersion = formatVersionCore(nextBaseCore);
+  const prereleaseNumber = maxPrereleaseNumberForBase(baseVersion, tag, publishedVersions) + 1;
+  const next = `${baseVersion}-${tag}.${prereleaseNumber}`;
+  assertValidVersion(next);
+  return next;
+}
+
+function resolveAutoVersion(tag, hasPublishedVersions, publishedVersions, currentVersion) {
+  if (PRERELEASE_TAGS.has(tag)) {
+    return resolvePrereleaseAutoVersion(
+      tag,
+      hasPublishedVersions,
+      publishedVersions,
+      currentVersion
+    );
+  }
+  return resolveStableAutoVersion(tag, hasPublishedVersions, publishedVersions, currentVersion);
+}
+
+function writeOutput(name, value) {
+  const outputPath = process.env.GITHUB_OUTPUT;
+  if (outputPath) {
+    appendFileSync(outputPath, `${name}=${value}\n`, 'utf8');
+  }
+}
+
+function main() {
+  const mode = readEnv('MAKER_VERSION_MODE', 'auto-last-number');
+  const tag = readEnv('MAKER_NPM_TAG', 'beta');
+
+  if (!['manual', 'auto-last-number'].includes(mode)) {
+    throw new Error(`Unsupported version mode: ${mode}`);
+  }
+
+  const publishedVersions = readPublishedVersions();
+  const hasPublishedVersions = publishedVersions.length > 0;
+  const currentVersion = hasPublishedVersions ? readCurrentDistTagVersion(tag) : '';
+  const version =
+    mode === 'manual'
+      ? resolveManualVersion(currentVersion)
+      : resolveAutoVersion(tag, hasPublishedVersions, publishedVersions, currentVersion);
+  if (mode === 'manual') {
+    assertVersionMatchesTag(tag, version);
+  }
+  const majorMinorChanged = Boolean(
+    mode === 'manual' && currentVersion && changesMajorOrMinor(currentVersion, version)
+  );
+
+  if (!hasPublishedVersions && (tag !== 'beta' || version !== FIRST_BETA_VERSION)) {
+    throw new Error(
+      `First publish must use tag=beta and version=${FIRST_BETA_VERSION}; got tag=${tag}, version=${version}.`
+    );
+  }
+
+  if (npmVersionExists(version)) {
+    throw new Error(`${PACKAGE_NAME}@${version} already exists on npm.`);
+  }
+
+  writeOutput('version', version);
+  writeOutput('current_version', currentVersion);
+  writeOutput('major_minor_changed', String(majorMinorChanged));
+  console.log(`Resolved ${PACKAGE_NAME} version: ${version}`);
+  if (currentVersion) {
+    console.log(`Current online ${PACKAGE_NAME}@${tag} version: ${currentVersion}`);
+  }
+  console.log(`Major/minor changed: ${majorMinorChanged}`);
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}

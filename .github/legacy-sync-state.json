@@ -1,7 +1,7 @@
 {
   "source_repo": "taptap/instant-games-open-mcp",
   "source_branch": "main",
-  "last_synced_sha": "93b98894bdbe0b37e922756bf0c593bc4a26bdd1",
+  "last_synced_sha": "7a45222e20d92895541b0c765e740b1dba4e49af",
   "cutoff_date": "2026-12-31",
   "exclude_paths": [
     "legacy/**",
@@ -12,10 +12,15 @@
     "package.json",
     "package-lock.json",
     ".github/workflows/release.yml",
-    ".github/workflows/build-native.yml"
+    ".github/workflows/build-native.yml",
+    "packages/dsh-maker/**",
+    ".github/workflows/publish-dsh-maker-plugin.yml",
+    "scripts/package-maker-dsh-plugin.js",
+    "scripts/resolve-dsh-maker-version.js",
+    "docs/DSH_PLUGIN.md",
+    "src/__tests__/makerDshManifest.test.ts",
+    "src/__tests__/makerDshRuntime.test.ts",
+    "src/__tests__/makerResolveDshVersion.test.ts"
   ],
-  "exclude_commit_markers": [
-    "[no-sync]",
-    "chore(maker): update maker version policy"
-  ]
+  "exclude_commit_markers": ["[no-sync]", "chore(maker): update maker version policy"]
 }

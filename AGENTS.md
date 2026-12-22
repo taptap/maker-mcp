@@ -5,12 +5,12 @@
 
 ## 仓库定位与模块边界
 
-本仓库专注 TapTap Maker 本地开发工具链（`@taptap/maker-mcp`）：CLI / MCP Server、本地制造工作台、创作画布、内置 UI / SVG 编辑器、本地窗口预览、多端 Agent 插件（Codex / WorkBuddy / DSH）以及双端共享包（`@taptap/maker-canvas`、`@taptap/maker-ui-editor`）。
+本仓库专注 TapTap Maker 本地开发工具链（`@taptap/maker-mcp`）：CLI / MCP Server、本地制造工作台、创作画布、内置 UI / SVG 编辑器、本地窗口预览、多端 Agent 插件（Codex / WorkBuddy）以及双端共享包（`@taptap/maker-canvas`、`@taptap/maker-ui-editor`）。
 
 - `src/maker/`：Maker CLI、MCP Server、控制台、画布宿主、UI / SVG 编辑器宿主与本地预览。
 - `src/shared/`：通用基础层（日志、环境配置、OAuth、进程生命周期）。
 - `src/mcp-proxy/`：Maker 内置持久化 MCP Proxy 与连接生命周期（不把 Maker 业务策略写死在通用 Proxy 默认行为里）。
-- `packages/`：`maker-canvas`、`maker-ui-editor`、`dsh-maker`。
+- `packages/`：`maker-canvas`、`maker-ui-editor`。
 - `plugins/`：`plugins/sources/` 为插件源码，其余为生成的客户端插件产物。
 - `skills/`、`scripts/`、`docs/`：Agent 任务路由、构建发布脚本与专题文档。
 
@@ -28,7 +28,7 @@
 - 不为了排障打印完整环境变量；输出前脱敏凭证和 URL 中的认证信息。
 - 本地项目操作必须绑定已校验的项目 realpath；不猜测 workspace，不跨项目混用缓存、会话、任务与凭证。
 - 受控文件写入应使用路径校验、原子写入、revision / 锁和权限策略；不绕过受控路由直接改写打开中的画布、项目绑定或用户草稿。
-- 控制台只监听本机 loopback，不携带 Bearer；不删除或覆盖未知进程与用户文件。
+- 控制台只监听本机 loopback。loopback 地址只用于本机，页面和 CLI 请求不携带 Bearer。不删除或覆盖未知进程与用户文件。
 
 ### 用户确认、付费操作与不确定结果
 
