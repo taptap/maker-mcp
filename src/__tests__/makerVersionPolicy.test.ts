@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +8,9 @@ const SCRIPT_PATH = join(process.cwd(), 'scripts', 'resolve-maker-version.js');
 interface FakeNpmOptions {
   versionsMode?: 'json' | 'e404' | 'proxy-404' | 'timeout' | 'beta-only' | 'empty-no-tags';
   exactVersionMode?: 'normal' | 'proxy-404' | 'timeout' | 'empty-object';
+  fallbackBetaMode?: 'normal' | 'e404' | 'timeout';
+  fallbackAlphaHasVersions?: boolean;
+  alphaProbeMarkerPath?: string;
 }
 
 function createFakeNpm(
@@ -25,6 +28,9 @@ function createFakeNpm(
   const distTagQueryCountPath = join(dir, 'dist-tag-query-count');
   const versionsMode = options.versionsMode ?? 'json';
   const exactVersionMode = options.exactVersionMode ?? 'normal';
+  const fallbackBetaMode = options.fallbackBetaMode ?? 'normal';
+  const fallbackAlphaHasVersions = options.fallbackAlphaHasVersions ?? false;
+  const alphaProbeMarkerPath = options.alphaProbeMarkerPath ?? '';
   writeFileSync(
     npmPath,
     `#!/usr/bin/env node
@@ -36,6 +42,9 @@ const maxDistTagQueries = ${maxDistTagQueries ?? 'null'};
 const failDistTagQuery = ${JSON.stringify(failDistTagQuery)};
 const versionsMode = ${JSON.stringify(versionsMode)};
 const exactVersionMode = ${JSON.stringify(exactVersionMode)};
+const fallbackBetaMode = ${JSON.stringify(fallbackBetaMode)};
+const fallbackAlphaHasVersions = ${JSON.stringify(fallbackAlphaHasVersions)};
+const alphaProbeMarkerPath = ${JSON.stringify(alphaProbeMarkerPath)};
 const distTagQueryCountPath = ${JSON.stringify(distTagQueryCountPath)};
 if (args[0] !== 'view') {
   console.error('Unsupported npm command: ' + args.join(' '));
@@ -64,16 +73,40 @@ if (query === '@taptap/maker-mcp' && field === 'versions') {
   process.exit(0);
 }
 if (query === '@taptap/maker-mcp@beta' && field === 'versions') {
+  if (fallbackBetaMode === 'e404') {
+    console.log(JSON.stringify({ error: { code: 'E404', summary: 'Not Found', detail: 'beta tag missing' } }));
+    console.error('npm error code E404');
+    process.exit(1);
+  }
+  if (fallbackBetaMode === 'timeout') {
+    console.error('npm error network timeout while probing @beta');
+    process.exit(1);
+  }
   if (versionsMode === 'beta-only') {
     console.log(${JSON.stringify(versionsJson)});
     process.exit(0);
   }
   process.exit(0);
 }
-if ((query === '@taptap/maker-mcp@alpha' || query === '@taptap/maker-mcp@next') && field === 'versions') {
+if (query === '@taptap/maker-mcp@alpha' && field === 'versions') {
+  if (alphaProbeMarkerPath) {
+    fs.writeFileSync(alphaProbeMarkerPath, 'probed');
+  }
+  if (fallbackAlphaHasVersions) {
+    console.log(${JSON.stringify(versionsJson)});
+    process.exit(0);
+  }
   process.exit(0);
 }
-if ((query === '@taptap/maker-mcp' || query === '@taptap/maker-mcp@beta') && field.startsWith('dist-tags.')) {
+if (query === '@taptap/maker-mcp@next' && field === 'versions') {
+  process.exit(0);
+}
+if (
+  (query === '@taptap/maker-mcp' ||
+    query === '@taptap/maker-mcp@beta' ||
+    query === '@taptap/maker-mcp@alpha') &&
+  field.startsWith('dist-tags.')
+) {
   if (versionsMode === 'beta-only' && query === '@taptap/maker-mcp') {
     process.exit(0);
   }
@@ -577,5 +610,57 @@ describe('Maker publish version policy', () => {
     });
     expect(emptyNoTags.status).toBe(1);
     expect(emptyNoTags.stderr).toContain('Failed to parse published versions JSON');
+  });
+
+  it('continues fallback probing after structured E404 and aborts immediately on fallback network errors', () => {
+    const markerDir = mkdtempSync(join(tmpdir(), 'maker-version-fallback-'));
+    const e404AlphaMarker = join(markerDir, 'e404-alpha-probed');
+    const continuedToAlpha = runResolver({
+      PATH: createFakeNpm(
+        '',
+        ['1.0.0-alpha.1'],
+        JSON.stringify(['1.0.0-alpha.1']),
+        undefined,
+        false,
+        {
+          versionsMode: 'empty-no-tags',
+          fallbackBetaMode: 'e404',
+          fallbackAlphaHasVersions: true,
+          alphaProbeMarkerPath: e404AlphaMarker,
+        }
+      ),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'latest',
+      GITHUB_REF_NAME: 'main',
+    });
+    expect(continuedToAlpha.status).toBe(0);
+    expect(existsSync(e404AlphaMarker)).toBe(true);
+    expect(continuedToAlpha.stdout).toContain('Resolved @taptap/maker-mcp version: 1.0.0');
+
+    const timeoutAlphaMarker = join(markerDir, 'timeout-alpha-probed');
+    const abortedOnTimeout = runResolver({
+      PATH: createFakeNpm(
+        '',
+        ['1.0.0-alpha.1'],
+        JSON.stringify(['1.0.0-alpha.1']),
+        undefined,
+        false,
+        {
+          versionsMode: 'empty-no-tags',
+          fallbackBetaMode: 'timeout',
+          fallbackAlphaHasVersions: true,
+          alphaProbeMarkerPath: timeoutAlphaMarker,
+        }
+      ),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'latest',
+      GITHUB_REF_NAME: 'main',
+    });
+    expect(abortedOnTimeout.status).toBe(1);
+    expect(existsSync(timeoutAlphaMarker)).toBe(false);
+    expect(abortedOnTimeout.stdout).not.toContain('Resolved @taptap/maker-mcp version:');
+    expect(abortedOnTimeout.stderr).toContain(
+      'Failed to query published versions for @taptap/maker-mcp@beta from npm'
+    );
   });
 });
