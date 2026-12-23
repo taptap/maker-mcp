@@ -88,8 +88,8 @@ function changesMajorOrMinor(previousVersion, nextVersion) {
   return previous.major !== next.major || previous.minor !== next.minor;
 }
 
-function npmView(args) {
-  return execFileSync('npm', ['view', PACKAGE_NAME, ...args], {
+function npmViewSpec(spec, args) {
+  return execFileSync('npm', ['view', spec, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: NPM_VIEW_TIMEOUT_MS,
@@ -156,24 +156,13 @@ function npmVersionExists(version) {
   );
 }
 
-function readPublishedVersions() {
-  let raw;
-  try {
-    raw = npmView(['versions', '--json']);
-  } catch (error) {
-    if (isStructuredNpmE404(error)) {
-      return [];
-    }
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Failed to query published versions for ${PACKAGE_NAME} from npm: ${detail}`);
-  }
-
+function parsePublishedVersionsJson(raw, spec) {
   let versions;
   try {
     versions = JSON.parse(raw);
   } catch {
     throw new Error(
-      `Failed to parse published versions JSON for ${PACKAGE_NAME} from npm: ${raw || '(empty)'}`
+      `Failed to parse published versions JSON for ${spec} from npm: ${raw || '(empty)'}`
     );
   }
 
@@ -187,16 +176,69 @@ function readPublishedVersions() {
   if (typeof versions === 'string' && versions.trim().length > 0) {
     return [versions];
   }
+  throw new Error(`Unexpected published versions JSON payload for ${spec} from npm: ${raw}`);
+}
+
+function readPublishedVersionsWithSpec(requestedTag) {
+  let raw;
+  try {
+    raw = npmViewSpec(PACKAGE_NAME, ['versions', '--json']);
+  } catch (error) {
+    if (isStructuredNpmE404(error)) {
+      return { versions: [], metadataSpec: PACKAGE_NAME };
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to query published versions for ${PACKAGE_NAME} from npm: ${detail}`);
+  }
+
+  if (raw) {
+    return {
+      versions: parsePublishedVersionsJson(raw, PACKAGE_NAME),
+      metadataSpec: PACKAGE_NAME,
+    };
+  }
+
+  // Real npm CLI defaults `npm view <pkg>` to `@latest`. When a newly published package only
+  // has prerelease dist-tags (such as `beta`) and no `latest` tag yet, `npm view <pkg> versions --json`
+  // exits 0 with empty stdout. Probe explicit prerelease dist-tag specs to read the packument
+  // without treating an existing beta-only package as unpublished.
+  const fallbackTags = Array.from(
+    new Set(
+      [requestedTag, 'beta', 'alpha', 'next'].filter(
+        (candidate) => candidate && candidate !== 'latest'
+      )
+    )
+  );
+  for (const fallbackTag of fallbackTags) {
+    const spec = `${PACKAGE_NAME}@${fallbackTag}`;
+    let fallbackRaw;
+    try {
+      fallbackRaw = npmViewSpec(spec, ['versions', '--json']);
+    } catch (error) {
+      if (isStructuredNpmE404(error)) {
+        continue;
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to query published versions for ${spec} from npm: ${detail}`);
+    }
+    if (fallbackRaw) {
+      return {
+        versions: parsePublishedVersionsJson(fallbackRaw, spec),
+        metadataSpec: spec,
+      };
+    }
+  }
+
   throw new Error(
-    `Unexpected published versions JSON payload for ${PACKAGE_NAME} from npm: ${raw}`
+    `Failed to parse published versions JSON for ${PACKAGE_NAME} from npm: (empty)`
   );
 }
 
-function readCurrentDistTagVersion(tag) {
+function readCurrentDistTagVersion(tag, metadataSpec = PACKAGE_NAME) {
   try {
     // npm exits 0 with empty stdout when the package exists but the requested dist-tag is unset.
     // Non-zero exit codes or timeouts indicate a registry query failure and must abort.
-    return npmView([`dist-tags.${tag}`]);
+    return npmViewSpec(metadataSpec, [`dist-tags.${tag}`]);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`Failed to query ${PACKAGE_NAME}@${tag} dist-tag from npm: ${detail}`);
@@ -412,9 +454,9 @@ function main() {
     throw new Error(`Unsupported version mode: ${mode}`);
   }
 
-  const publishedVersions = readPublishedVersions();
+  const { versions: publishedVersions, metadataSpec } = readPublishedVersionsWithSpec(tag);
   const hasPublishedVersions = publishedVersions.length > 0;
-  const currentVersion = hasPublishedVersions ? readCurrentDistTagVersion(tag) : '';
+  const currentVersion = hasPublishedVersions ? readCurrentDistTagVersion(tag, metadataSpec) : '';
   const version =
     mode === 'manual'
       ? resolveManualVersion(currentVersion)
