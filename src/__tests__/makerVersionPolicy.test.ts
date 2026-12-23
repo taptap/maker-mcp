@@ -663,4 +663,26 @@ describe('Maker publish version policy', () => {
       'Failed to query published versions for @taptap/maker-mcp@beta from npm'
     );
   });
+
+  it('promotes prerelease latest dist-tag to first stable version when no stable version exists yet', () => {
+    const promoted = runResolver({
+      PATH: createFakeNpm('1.0.0-beta.1', ['0.0.0-stage', '1.0.0-beta.1', '1.0.0-beta.2']),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'latest',
+      GITHUB_REF_NAME: 'main',
+    });
+    expect(promoted.status).toBe(0);
+    expect(promoted.stdout).toContain('Resolved @taptap/maker-mcp version: 1.0.0');
+
+    const degradedLatest = runResolver({
+      PATH: createFakeNpm('1.0.1-beta.1', ['1.0.0', '1.0.1-beta.1']),
+      MAKER_VERSION_MODE: 'auto-last-number',
+      MAKER_NPM_TAG: 'latest',
+      GITHUB_REF_NAME: 'main',
+    });
+    expect(degradedLatest.status).toBe(1);
+    expect(degradedLatest.stderr).toContain(
+      'auto-last-number requires a stable three-segment version'
+    );
+  });
 });

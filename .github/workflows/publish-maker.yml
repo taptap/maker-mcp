@@ -238,18 +238,11 @@ jobs:
         run: |
           set -euo pipefail
           tarball="./packages/maker/taptap-maker-mcp-${MAKER_PACKAGE_VERSION}.tgz"
-          if [ -n "${NPM_TOKEN_INPUT:-}" ]; then
-            export NODE_AUTH_TOKEN="$NPM_TOKEN_INPUT"
-            echo "Authenticating npm publish with NPM_TOKEN secret (bootstrap before OIDC)."
-          else
-            echo "Authenticating npm publish with npm OIDC trusted publishing."
-          fi
           npm publish "$tarball" --access public --tag "$NPM_TAG" --provenance
           echo "Published @taptap/maker-mcp@$MAKER_PACKAGE_VERSION"
         env:
           MAKER_PACKAGE_VERSION: ${{ needs.resolve-version.outputs.version }}
           NPM_TAG: ${{ inputs.tag }}
-          NPM_TOKEN_INPUT: ${{ secrets.NPM_TOKEN }}
 
       - name: Tag published Maker commit
         env:

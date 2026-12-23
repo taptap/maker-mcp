@@ -229,9 +229,7 @@ function readPublishedVersionsWithSpec(requestedTag) {
     }
   }
 
-  throw new Error(
-    `Failed to parse published versions JSON for ${PACKAGE_NAME} from npm: (empty)`
-  );
+  throw new Error(`Failed to parse published versions JSON for ${PACKAGE_NAME} from npm: (empty)`);
 }
 
 function readCurrentDistTagVersion(tag, metadataSpec = PACKAGE_NAME) {
@@ -374,6 +372,17 @@ function resolveStableAutoVersion(tag, hasPublishedVersions, publishedVersions, 
   }
 
   assertValidVersion(currentVersion);
+
+  if (!highestStableCore && !isStableThreeSegmentVersion(currentVersion)) {
+    const highestAnyCore = maxPublishedCore([...publishedVersions, currentVersion]);
+    if (!highestAnyCore) {
+      throw new Error(`Cannot determine initial stable version for ${PACKAGE_NAME}@${tag}.`);
+    }
+    const next = formatVersionCore(highestAnyCore);
+    assertValidVersion(next);
+    return next;
+  }
+
   assertStableThreeSegmentVersion(currentVersion);
 
   const autoBase = maxStablePatchForCurrentLine(currentVersion, publishedVersions);
