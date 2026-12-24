@@ -707,14 +707,33 @@ function paOpenRenameDialog(entry) {
       dialog.close();
       notify('已重命名为 ' + newName + (res.metaRenamed ? '（含 .meta）' : ''), 'success');
       const parent = paParentDir(entry.path);
-      if (pa.previewFile && pa.previewFile.path === entry.path) {
-        const nextExt = newName.includes('.') ? '.' + newName.split('.').pop().toLowerCase() : '';
-        pa.previewFile = Object.assign({}, pa.previewFile, { name: newName, path: res.to, ext: nextExt });
+      const oldPrefix = entry.path + '/';
+      if (pa.previewFile) {
+        if (pa.previewFile.path === entry.path) {
+          const nextExt = newName.includes('.') ? '.' + newName.split('.').pop().toLowerCase() : '';
+          pa.previewFile = Object.assign({}, pa.previewFile, { name: newName, path: res.to, ext: nextExt });
+        } else if (pa.previewFile.path.startsWith(oldPrefix)) {
+          pa.previewFile = Object.assign({}, pa.previewFile, {
+            path: res.to + pa.previewFile.path.slice(entry.path.length),
+          });
+        }
       }
       if (pa.dir === entry.path) pa.dir = res.to;
-      else if (pa.dir.startsWith(entry.path + '/')) pa.dir = res.to + pa.dir.slice(entry.path.length);
+      else if (pa.dir.startsWith(oldPrefix)) pa.dir = res.to + pa.dir.slice(entry.path.length);
+      if (entry.isDir) {
+        const nextExpanded = new Set();
+        for (const d of pa.expanded) {
+          if (d === entry.path) nextExpanded.add(res.to);
+          else if (d.startsWith(oldPrefix)) nextExpanded.add(res.to + d.slice(entry.path.length));
+          else nextExpanded.add(d);
+        }
+        pa.expanded = nextExpanded;
+        for (const key of Array.from(pa.treeCache.keys())) {
+          if (key === entry.path || key.startsWith(oldPrefix)) pa.treeCache.delete(key);
+        }
+      }
       pa.selectedPaths.delete(entry.path);
-      paRefreshDirs([parent, paParentDir(res.to)]);
+      paRefreshDirs(entry.isDir ? [parent, paParentDir(res.to), res.to, pa.dir] : [parent, paParentDir(res.to)]);
       if (pa.previewFile) paRenderMain();
     } catch (error) {
       if (reqKey !== selected) return;
@@ -1224,10 +1243,15 @@ function paBuildImagePreview(entry, stage) {
     button('+', () => setZoom(pa.imgZoom * 1.25)),
     button('适应', () => { pa.imgZoom = 1; pa.imgPanX = 0; pa.imgPanY = 0; applyTransform(); }),
     button('原始 1:1', () => {
-      if (img.naturalWidth && canvas.clientWidth) {
-        const fitW = Math.min(canvas.clientWidth * 0.92, img.naturalWidth);
-        const ratio = img.naturalWidth / Math.max(fitW, 1);
-        setZoom(Math.max(1, ratio));
+      if (img.naturalWidth && img.clientWidth > 0) {
+        setZoom(Math.max(1, img.naturalWidth / img.clientWidth));
+      } else if (img.naturalWidth && img.naturalHeight && canvas.clientWidth && canvas.clientHeight) {
+        const fitScale = Math.min(
+          1,
+          (canvas.clientWidth * 0.92) / img.naturalWidth,
+          (canvas.clientHeight * 0.92) / img.naturalHeight
+        );
+        setZoom(Math.max(1, 1 / Math.max(fitScale, 0.001)));
       } else setZoom(1);
     }),
     bgBtn
