@@ -355,6 +355,6 @@ OUTPUT: A sprite atlas, NOT a UI screenshot. Use the requested output canvas dim
 
 - [画布模块与 CLI](../src/maker/canvas/README.md)
 
-- [内置模板数据与提示词](../src/maker/canvas/uiWorkflowData.json)
+- [内置模板数据与提示词](../packages/maker-canvas/src/features/uiWorkflow.ts)
 
 - [UI 工作流 Skill](../skills/maker-ui-workflow/SKILL.md)

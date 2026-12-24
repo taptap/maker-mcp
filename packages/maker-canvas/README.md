@@ -16,6 +16,7 @@
 ## 按任务阅读
 
 共享画布文档都在本目录内。先看本页，再按任务选择对应文档的章节，不需要每次通读全部文档。
+若通过 `.tgz` 在 `node_modules/@taptap/maker-canvas/` 阅读本页（包内仅含构建产物、类型声明与本页），下方 `docs/` 与 `src/` 链接请在源码仓对应 tag 查看：[taptap/maker-mcp@maker-canvas-v0.6.0](https://github.com/taptap/maker-mcp/tree/maker-canvas-v0.6.0/packages/maker-canvas)。
 
 | 要做什么                                               | 阅读入口                                         |
 | ------------------------------------------------------ | ------------------------------------------------ |
@@ -137,7 +138,7 @@ probe 读取元数据后整批添加。确认分轨后，画布在源卡右侧�
 
 ## 版本与接入
 
-包保持 `private: true`，不发布公网 npm。Web 按版本号接入：GitHub Release tag `maker-canvas-v0.1.1`，附件 `taptap-maker-canvas-0.1.1.tgz`；也可检出该 tag 自行构建。步骤与旧路径对应关系（`./presets`、`./template-cover`）见[本地与Web接入](docs/本地与Web接入.md#web-按版本接入)，版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+包保持 `private: true`，不发布公网 npm。Web 按版本号接入：GitHub Release tag `maker-canvas-v0.6.0`，附件 `taptap-maker-canvas-0.6.0.tgz`；也可检出该 tag 自行构建。步骤与旧路径对应关系（`./presets`、`./template-cover`）见[本地与Web接入](docs/本地与Web接入.md#web-按版本接入)，版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 构建与检查
 

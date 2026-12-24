@@ -202,48 +202,27 @@ npx @modelcontextprotocol/inspector node dist/maker.js
 
 ## Maker NPM 发布边界
 
-Maker CLI 独立发布为 `@taptap/maker-mcp`，不走主包
-`@taptap/maker-mcp` 的 semantic-release。Maker-only PR 标题必须带
-`(maker)` scope，例如 `fix(maker): repair PAT setup`，并且只能修改 Maker-owned paths。
-合并时不要编辑 squash commit 标题去掉 `(maker)`。合并后主包 release workflow 会按
-Maker-only paths 跳过这类 push；如需发布 Maker CLI，使用 GitHub Actions 中的
-`Publish Maker Package` workflow。
+Maker CLI 发布为 `@taptap/maker-mcp`，通过 GitHub Actions 中的 `Publish Maker Package` workflow 手动触发，使用 OIDC Trusted Publishing 发布到 npm。
 
-Maker 包版本号使用三段式 semver，例如 `0.0.1`。稳定包只能从长期发布分支 `main` 发布；
-prerelease 可从 `beta` 或 `develop` 发布，`fix/*` 分支只用于提交 PR，不作为发版来源。workflow 默认使用
-`auto-last-number`。`tag=latest` 会递增稳定 patch；`tag=beta`、`tag=alpha` 和 `tag=next`
-会基于当前 major/minor 下最高稳定版本生成 prerelease，例如已发布最高稳定版本为 `0.0.16`
-时，下一次 beta 自动发布 `0.0.17-beta.1`，后续同一条线递增为 `0.0.17-beta.2`。
-正式发布再使用稳定三段版本和 `tag=latest`，例如 `0.0.17`，避免 beta 测试包消耗正式版本号。
-手动发布如果修改 major 或 minor，CI 会先在 Actions Summary 展示当前线上 dist-tag 版本和
-目标版本，人工核对后点击 protected environment 审批按钮继续发布。发布 job 在
-`npm publish` 前会再次查询目标版本是否仍未发布，避免审批等待期间同版本被抢先发布。
+Maker 包版本号使用三段式 semver，例如 `1.0.0`。workflow 固定使用 `auto-last-number`，支持
+`tag=beta`（默认）与 `tag=latest` 两个渠道：`tag=latest` 会递增稳定 patch；`tag=beta` 会基于
+当前 major/minor 下最高稳定版本生成 prerelease，例如已发布最高稳定版本为 `1.0.0` 时，下一次
+beta 自动发布 `1.0.1-beta.1`，后续同一条线递增为 `1.0.1-beta.2`。正式发布再使用 `tag=latest`
+发布稳定三段版本（例如 `1.0.1`），避免 beta 测试包消耗正式版本号；当发布提交含尚未合入
+`main` 的改动时，会在 Actions Summary 提醒合入 `main`。发布 job 在 `npm publish` 前会再次查询目标版本是否仍未发布，
+避免并发等待期间同版本被抢先发布。
 
 ## Maker 客户端插件发布边界
 
 Codex 和 WorkBuddy 插件使用 `config/maker-plugin-version.json` 中的独立版本，不跟随
-`@taptap/maker-mcp` npm 版本。稳定版从 `0.0.1` 开始，只递增 patch。
+`@taptap/maker-mcp` npm 版本。稳定版只递增 patch。
 
-- 从 `main` 手动运行 `Prepare Maker Plugin Release`，生成版本 PR；PR 合入后自动创建
-  `maker-plugin-v<version>` GitHub Release，并上传两个客户端 ZIP 和 SHA-256 校验文件。
+- 从 `main` 手动运行 `Prepare Maker Plugin Release` 生成版本 PR；PR 合入 `main` 后，手动运行
+  `Publish Maker Plugin` 创建 `maker-plugin-v<version>` GitHub Release，并上传两个客户端 ZIP 和 SHA-256 校验文件。
 - 从 `develop` 手动运行 `Publish Maker Plugin` 可发布 `-dev.<run_number>` 测试版；它不会因
   `develop` push 自动触发，也不会占用稳定版本号。
 - 插件运行时不依赖 npm/npx；发布流程不执行 `npm publish`，不会发布或更新
-  `@taptap/maker-mcp`，也不会影响原 Maker MCP 的安装流程。
-
-### 主包迁移说明
-
-主包 `@taptap/maker-mcp` 只保留 TapTap Open API MCP server 和 proxy 入口。
-`taptap-maker` CLI、Maker MCP bundle 和 Maker workflow skills 迁移到独立包
-`@taptap/maker-mcp`，后续 Maker 功能更新不会再通过主包发布。已通过主包调用 Maker CLI 的用户
-需要改为：
-
-```bash
-npx -y @taptap/maker-mcp init
-```
-
-AI 客户端 MCP 配置也应使用 `taptap-maker mcp install` 写入的稳定 self runtime；不要再依赖
-`@taptap/maker-mcp` 提供 Maker CLI。
+  `@taptap/maker-mcp`，也不会影响独立 Maker MCP 的安装流程。
 
 ## 崩溃日志保护
 
@@ -270,7 +249,7 @@ stdin 断开 + EPIPE 防护。`taptap-maker doctor` 会输出 `Maker orphan proc
 在 Codex、Claude Code、Cursor 或普通终端里，新用户应优先执行 CLI 初始化：
 
 ```bash
-npx -y @taptap/maker-mcp init
+npx -y "@taptap/maker-mcp" init
 ```
 
 普通初始化不要在 `taptap-maker init` 后追加 `--package`。该参数已移除；CLI 写入

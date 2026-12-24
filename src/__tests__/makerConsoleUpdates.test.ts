@@ -153,4 +153,30 @@ describe('console package updates', () => {
     expect(updates.job).toMatchObject({ status: 'failed', message: 'network unavailable' });
     expect(upgrade).toHaveBeenCalledTimes(1);
   });
+
+  it('filters 0.0.0 placeholder versions from @taptap/maker-mcp registry results', async () => {
+    const fetcher = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        versions: {
+          '0.0.0-stage': {},
+          '1.0.0-beta.1': {},
+          '1.0.0-beta.2': {},
+          '1.0.0': {},
+        },
+        'dist-tags': { latest: '1.0.0', beta: '1.0.0-beta.2' },
+      }),
+    } as Response);
+
+    const fetched = await fetchConsoleVersions();
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://registry.npmjs.org/@taptap%2fmaker-mcp',
+      expect.any(Object)
+    );
+    expect(fetched).toEqual({
+      latest: '1.0.0',
+      beta: '1.0.0-beta.2',
+      versions: ['1.0.0', '1.0.0-beta.2', '1.0.0-beta.1'],
+    });
+  });
 });

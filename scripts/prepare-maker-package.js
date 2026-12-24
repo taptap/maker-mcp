@@ -3,8 +3,8 @@
 /**
  * Prepare the standalone @taptap/maker-mcp npm package.
  *
- * The package is intentionally assembled into packages/maker so the legacy
- * @taptap/maker-mcp release flow remains untouched.
+ * Assembles the publishable npm package payload into the staging directory
+ * packages/maker without modifying the repository root package.json.
  */
 
 import {
@@ -155,9 +155,8 @@ function createPackageJson(version) {
     repository: {
       type: 'git',
       url: 'git+https://github.com/taptap/maker-mcp.git',
-      directory: 'packages/maker',
     },
-    homepage: 'https://github.com/taptap/maker-mcp/tree/main/packages/maker#readme',
+    homepage: 'https://github.com/taptap/maker-mcp#readme',
     bugs: {
       url: 'https://github.com/taptap/maker-mcp/issues',
     },
@@ -176,7 +175,7 @@ of an uncached template requires a network connection; media are not in this pac
 ## Usage
 
 \`\`\`bash
-npx -y @taptap/maker-mcp init
+npx -y "@taptap/maker-mcp" init
 \`\`\`
 
 Common commands:
