@@ -670,7 +670,6 @@ git push origin 1.x
 ## 相关文档
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) - 贡献指南
-- [ARCHITECTURE.md](../legacy/docs/ARCHITECTURE.md) - 架构文档
 - [RELEASE_PR_GUARDS.md](RELEASE_PR_GUARDS.md) - Release PR 门禁说明
 - [Conventional Commits 规范](https://www.conventionalcommits.org/)
 - [Semantic Versioning 规范](https://semver.org/)

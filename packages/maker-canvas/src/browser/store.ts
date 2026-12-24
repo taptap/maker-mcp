@@ -16,6 +16,53 @@ import type {
   CanvasTemplateCoverAnimation,
 } from '../contracts.js';
 
+export type CanvasAudioJobOperation = 'text_sfx' | 'image_sfx' | 'separate' | 'text_music';
+
+export interface CanvasAudioJobInput {
+  requestId: string;
+  operation: CanvasAudioJobOperation;
+  sourceNodeId?: string;
+  prompt?: string;
+  imageAssetPath?: string;
+  audioAssetPath?: string;
+  /** Required by text_music; always false together with imageAssetPath. */
+  instrumental?: boolean;
+  /** Sound effects only: approximate target length in seconds. */
+  durationSeconds?: number;
+  /** Sound effects only: asks for a start and end that suit looping. */
+  loop?: boolean;
+}
+
+export interface CanvasAudioJobTask extends CanvasAudioJobInput {
+  id: string;
+  canvasId: string;
+  status: 'running' | 'succeeded' | 'failed' | 'unknown';
+  assets: Array<{
+    path: string;
+    mimeType: string;
+    size: number;
+    outputKey: string;
+    label?: string;
+  }>;
+  failedTracks?: number;
+  credits?: number;
+  errorCode?: string | null;
+}
+
+export interface CanvasAudioJobs {
+  /** `true` means sound effects and separation; a list names every supported operation. */
+  capabilities(): Promise<boolean | readonly CanvasAudioJobOperation[]>;
+  /** Before dispatch, reject with operationNotStarted: true and a user-facing message. */
+  submit(
+    canvasId: string,
+    input: CanvasAudioJobInput,
+    signal?: AbortSignal
+  ): Promise<CanvasAudioJobTask>;
+  get(canvasId: string, taskId: string, signal?: AbortSignal): Promise<CanvasAudioJobTask>;
+  /** Latest tasks first. With requestId, looks up that submission however old it is. */
+  list(canvasId: string, signal?: AbortSignal, requestId?: string): Promise<CanvasAudioJobTask[]>;
+}
+
 export interface CanvasTemplateStore {
   exportTemplate?(id: string, revision: number): Promise<Blob>;
   importTemplate?(zip: Blob): Promise<CanvasWorkflowTemplate>;
@@ -230,7 +277,11 @@ export interface CanvasDocumentStore {
   // Local-only project UI delivery & workspace helpers (@platform local)
   // ---------------------------------------------------------------------------
 
-  /** @platform local Import an audio asset and read its waveform. */
+  /** @platform web Project audio card references. Omit to use the audioFormats extension check. */
+  isImportedMediaPath?(path: string, kind: 'audio'): boolean;
+  /** @platform web Audio upload extensions accepted by this host. Defaults to MP3 and OGG. */
+  audioFormats?: readonly ('mp3' | 'ogg' | 'wav' | 'm4a')[];
+  /** @platform both Import an audio asset and read its waveform. */
   importAudio?(
     canvasId: string,
     file: Blob,
@@ -244,7 +295,18 @@ export interface CanvasDocumentStore {
     peaks?: number[];
     segments?: CanvasAudioSegment[];
   }>;
-  /** @platform local Run a workbench audio action. */
+  /** @platform web Enable project export as one new file per selected track via the 'export' action. */
+  audioExport?: boolean;
+  /** @platform web Optional paid audio tasks. The host owns transport and authorization. */
+  audioJobs?: CanvasAudioJobs;
+  /**
+   * @platform both
+   * Web supports 'probe' with { assetPath } and, when audioExport is enabled, 'export'
+   * with { items: [{ nodeId, assetPath, title, category, edit }], normalizeLufs: false }.
+   * The host saves each track to a new project path, preserves its source, and returns
+   * { exported: [{ title, relativePath, sidecars: [] }] }. The relativePath identifies
+   * the actual saved file. Hosts can include paths in an Error when a batch partly fails.
+   */
   audioAction?<T = unknown>(
     canvasId: string,
     action: string,

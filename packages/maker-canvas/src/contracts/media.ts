@@ -163,12 +163,24 @@ export interface CanvasAudioEdit {
 }
 
 export interface CanvasAudioInfo {
+  /** Web task batch identifier, used to preserve deliberate deletions. */
+  audioJobId?: string;
   characterName?: string;
   characterId?: string;
   voiceRevision?: number;
   sceneTag?: string;
   receiptId?: string;
   pendingOperation?: string;
+  /** Project image used as the reference of an empty audio slot, when no card is wired. */
+  referenceImage?: string;
+  /** Set on an empty music slot when the result may contain vocals. */
+  vocals?: boolean;
+  /** Requested length in seconds of an empty sound effect slot; absent means automatic. */
+  targetDuration?: number;
+  /** Set on an empty sound effect slot whose result should suit looping. */
+  loopable?: boolean;
+  /** Credits reported for the job that generated this audio. */
+  credits?: number;
   auditionForVoiceId?: string;
   auditionState?: string;
   auditionSlot?: string;

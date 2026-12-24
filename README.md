@@ -14,7 +14,7 @@ TapTap Maker 的官方本地开发工具链（CLI & MCP Server）：一条命令
 | 内置 UI 编辑器        | 直接编辑 `.ui.json`，支持参考图比对、NanoVG 校验与实时预览                          |
 | SVG 编辑器            | SVG 画板、声明式控件、组合装配与 UrhoX WASM 预览                                    |
 | 本地窗口预览          | 本地启动游戏窗口，跑通构建、运行、日志收集、截图与断言                              |
-| 多 Agent 平台插件     | Codex / WorkBuddy 官方插件                                                    |
+| 多 Agent 平台插件     | Codex / WorkBuddy 官方插件                                                          |
 | Web 双端共享包        | `@taptap/maker-canvas`、`@taptap/maker-ui-editor`                                   |
 
 ## 快速开始
