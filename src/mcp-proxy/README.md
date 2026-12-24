@@ -489,6 +489,4 @@ const volumes = [
 
 ## 相关文档
 
-- [PRIVATE_PROTOCOL.md](../../docs/PRIVATE_PROTOCOL.md) - 私有参数协议
-- [MCP_PROXY_GUIDE.md](../../docs/MCP_PROXY_GUIDE.md) - Proxy 开发指引
 - [config.example.json](config.example.json) - 配置示例

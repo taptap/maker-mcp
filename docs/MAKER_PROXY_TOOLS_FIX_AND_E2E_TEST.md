@@ -58,8 +58,8 @@ MAKER_PROJECT=<已绑定 Maker 项目绝对路径>
 Windows 示例：
 
 ```text
-MCP_REPO=D:\Maker MCP\taptap_minigame_open_mcp_2
-MAKER_ENTRY=D:\Maker MCP\taptap_minigame_open_mcp_2\dist\maker.js
+MCP_REPO=D:\Maker MCP\maker-mcp
+MAKER_ENTRY=D:\Maker MCP\maker-mcp\dist\maker.js
 MAKER_PROJECT=D:\Maker 游戏\宝石排序测试
 ```
 

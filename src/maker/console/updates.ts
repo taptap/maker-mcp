@@ -22,7 +22,7 @@ export async function fetchConsoleVersions(): Promise<Catalog> {
   if (!response.ok) throw new Error('暂时无法获取版本，请稍后重试');
   const data = await response.json();
   const published = Object.keys(data.versions || {})
-    .filter((v) => VERSION.test(v))
+    .filter((v) => VERSION.test(v) && !/^0\.0\.0(?:-|$)/.test(v))
     .sort((a, b) => compareMakerVersionStrings(b, a));
   if (!published.length) throw new Error('未找到可用版本');
   const tag = (name: string): string | undefined => {

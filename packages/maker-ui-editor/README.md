@@ -2,12 +2,12 @@
 
 Maker UI 编辑器的共享包，包含 Chrome 74 浏览器单页，以及浏览器和 Node 各自的 UI 装配与校验入口。
 
-| 入口                    | 形态                        | 用途                                                                                                                                          |
-| ----------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `./page`（同 `.`）      | Chrome 74 浏览器单页（ESM） | Web 宿主把完整编辑器单页放进 iframe `srcdoc`                                                                                                  |
-| `./ui-assembly`         | Node ESM 工具               | 把 UI 切片布局与素材装配成可交付的 UI；`pngjs` 为可选 peer 依赖；TypeScript 消费方显式导入时需安装 `@types/node`（`readAsset` 返回 `Buffer`） |
-| `./ui-json-check`       | Node CommonJS 工具          | 校验 UI.json 结构与 NanoVG 调用                                                                                                               |
-| `./ui-assembly/browser` | Chrome 74 浏览器 ESM        | 装配已经哈希校验的 UI 素材，并检查 UI.json 结构和资源引用                                                                                     |
+| 入口                    | 形态                        | 用途                                                                                                                                                                                                                                                                 |
+| ----------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./page`（同 `.`）      | Chrome 74 浏览器单页（ESM） | Web 宿主把完整编辑器单页放进 iframe `srcdoc`                                                                                                                                                                                                                         |
+| `./ui-assembly`         | Node ESM 工具               | 把 UI 切片布局与素材装配成可交付的 UI；**导入本入口时需在宿主安装 `pngjs@^7`**（`package.json` 标为可选 peer 依赖，以便仅用 `./page` 或 `./ui-assembly/browser` 的纯浏览器宿主免装）；TypeScript 消费方显式导入时还需安装 `@types/node`（`readAsset` 返回 `Buffer`） |
+| `./ui-json-check`       | Node CommonJS 工具          | 校验 UI.json 结构与 NanoVG 调用                                                                                                                                                                                                                                      |
+| `./ui-assembly/browser` | Chrome 74 浏览器 ESM        | 装配已经哈希校验的 UI 素材，并检查 UI.json 结构和资源引用                                                                                                                                                                                                            |
 
 ## 浏览器 UI 装配
 
@@ -62,13 +62,13 @@ iframe.srcdoc = html;
 
 包保持 `private: true`，不发布公网 npm。按版本号接入，两种方式任选其一：
 
-1. GitHub Release：Git tag 为 `maker-ui-editor-v0.1.0`，附件文件名 `taptap-maker-ui-editor-0.1.0.tgz`。
+1. GitHub Release：Git tag 为 `maker-ui-editor-v0.2.0`，附件文件名 `taptap-maker-ui-editor-0.2.0.tgz`。
 
 ```bash
-npm install https://github.com/taptap/maker-mcp/releases/download/maker-ui-editor-v0.1.0/taptap-maker-ui-editor-0.1.0.tgz
+npm install https://github.com/taptap/maker-mcp/releases/download/maker-ui-editor-v0.2.0/taptap-maker-ui-editor-0.2.0.tgz
 ```
 
-2. 按 tag 自构建：检出 `maker-ui-editor-v0.1.0`，执行 `npm ci`、`npm run maker:shared:build`，再进入 `packages/maker-ui-editor` 执行 `npm pack`。
+2. 按 tag 自构建：检出 `maker-ui-editor-v0.2.0`，执行 `npm ci`、`npm run maker:shared:build`，再进入 `packages/maker-ui-editor` 执行 `npm pack`。
 
 升级时改成新版本号的 tag 与文件名，并对照 `CHANGELOG.md` 与 `api-surface.ui-editor.txt` 的变化。
 

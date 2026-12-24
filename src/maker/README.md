@@ -3,9 +3,6 @@
 TapTap Maker MCP 是面向 Maker 游戏本地开发的独立能力集合。它提供本地 MCP runtime、CLI、
 Skills、项目初始化、素材生成、远端构建和预览流程。
 
-本目录只介绍 Maker MCP。仓库根目录中的 TapTap Open API MCP 是另一套产品能力，两者拥有独立的
-入口、版本和发布流程。
-
 ## 组成
 
 - **Maker MCP**：提供项目状态、远端构建、图片/音频/视频/3D 素材生成、测试二维码、广告配置和
@@ -58,7 +55,7 @@ Node.js。插件运行时仍完全来自自身 `dist/maker.js`，不下载或调
 不使用插件时，可以通过独立包启动 Maker CLI：
 
 ```bash
-npx -y @taptap/maker-mcp init
+npx -y "@taptap/maker-mcp" init
 ```
 
 常用命令：

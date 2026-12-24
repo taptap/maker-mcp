@@ -146,23 +146,17 @@ docs(notes): document approach for issue #123
 
 ```
 src/
-├── maker/          # Maker CLI、MCP server、控制台、画布宿主、UI 编辑器宿主
-├── shared/         # 本地与 legacy 共用的基础层（日志、环境变量、OAuth、生命周期）
+├── maker/          # Maker CLI、MCP server、控制台、画布宿主、UI / SVG 编辑器宿主
+├── shared/         # 通用基础层（日志、环境变量、OAuth、生命周期）
 ├── mcp-proxy/      # 持久化 MCP proxy 与连接生命周期
-├── version.ts      # 主包版本单一来源
+├── version.ts      # 版本单一来源
 └── __tests__/      # Jest 单测
 packages/
 ├── maker-canvas/     # 双端共享画布（页面、编辑规则、合同类型、内置模板）
 └── maker-ui-editor/  # 双端共享 UI 编辑器产物（浏览器单页 + 两个 Node 工具）
-legacy/
-└── open-api-mcp/   # 旧版小游戏/H5 Open API MCP：features/、core/、server.ts
 ```
 
-旧版 Open API MCP 已整体迁到 `legacy/open-api-mcp/`（含 `features/`、`core/`、
-`server.ts`）。**不要在根 `src/` 下新建 `src/features/` 或 `src/server.ts`**，
-那是重构前的旧布局，现在会被当成越界改动。
-
-依赖方向严格单向：`src/* → src/shared/ ← legacy/`。
+依赖方向严格单向：`src/maker/*`、`src/mcp-proxy/*` → `src/shared/*`；`packages/maker-canvas/` 不得反向依赖 `src/maker/`。
 
 ### Documentation
 
@@ -327,10 +321,8 @@ npm install <package-name> --save-dev
 ✅ Allowed:
 - src/maker/*、src/mcp-proxy/* → src/shared/*
 - packages/maker-canvas/、packages/maker-ui-editor/ → 更深层的共享源码
-- legacy/* → src/shared/*
 
 ❌ Not Allowed:
-- 任意模块 → legacy/（src/shared/ 反向依赖 legacy/ 是明确的 bug）
 - packages/maker-canvas/ → src/maker/（共享包不得反向依赖宿主）
 - src/maker/ 内部跨业务模块互相直接依赖
 ```
@@ -344,18 +336,6 @@ npm install <package-name> --save-dev
    先参考同目录实现。
 3. 跨端共用的画布逻辑放 `packages/maker-canvas/src/`，不要写进 `src/maker/canvas/`。
 4. 改了共享包公开 API 时，运行 `npm run maker:api-surface:update` 并确认快照 diff。
-
-**旧版 Open API MCP 能力（维护模式）**
-
-只有确实需要维护旧模块时才动，全部位于 `legacy/open-api-mcp/`：在
-`legacy/open-api-mcp/features/` 下建模块，并在 `legacy/open-api-mcp/server.ts` 注册。
-不要为此在根 `src/` 恢复 `src/features/` 或 `src/server.ts`。
-
-旧版脚手架：
-
-```bash
-./scripts/create-feature.sh
-```
 
 ---
 

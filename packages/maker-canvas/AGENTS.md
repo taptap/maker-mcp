@@ -18,5 +18,5 @@
 ## 工程约束
 
 - [src/browser/page.ts](src/browser/page.ts) 通过函数 `.toString()` 装配内联脚本：新增常量/helper 须同步注入页面并核对闭包与顺序。
-- 禁止在本包内 `import` `src/maker/` 或 `legacy/`；脚本与快照读写必须兼容 Windows CRLF。
+- 禁止在本包内 `import` `src/maker/`；脚本与快照读写必须兼容 Windows CRLF。
 - 变更公开导出后跑 `npm run maker:shared:build` 与 `npm run maker:api-surface:update` 并核对 `api-surface.canvas.txt` diff。
