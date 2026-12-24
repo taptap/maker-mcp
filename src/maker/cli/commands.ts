@@ -54,8 +54,16 @@ import { runBuildCli } from './build.js';
 import { runQrcodeCli } from './qrcode.js';
 import { runImageCli } from './image.js';
 import { createMakerProject, listMakerProjects } from './projects.js';
-import { cloneMakerProject, type MakerProjectProgress } from '../git/index.js';
+import {
+  buildCloudUncommittedNotice,
+  cloneMakerProject,
+  inspectCloudWorkspaceBeforePull,
+  type CloudUncommittedNotice,
+  type CloudWorkspacePrecheck,
+  type MakerProjectProgress,
+} from '../git/index.js';
 import { runGitCli } from './git.js';
+import { sanitizeDiagnosticValue } from '../server/diagnosticRedaction.js';
 import { printMakerCliHelp } from './help.js';
 import type { MakerProjectSummary } from '../types.js';
 import {
@@ -94,6 +102,7 @@ import { formatMakerSkillStatus } from './skill.js';
 import { formatMakerPackageUpdateStatus, getMakerPackageUpdateStatus } from '../versionCheck.js';
 import {
   formatMakerPluginUpdateAction,
+  hasMakerPluginDistribution,
   resolveMakerPluginDistribution,
 } from '../pluginDistribution.js';
 import {
@@ -674,17 +683,19 @@ async function runInit(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
   const projects = await listMakerProjects({ pat }).catch((error) => {
     throw appendPatRecoveryUrl(error, parsed);
   });
-  const selected = await resolveProjectSelection(parsed, projects, {
+  const selection = await resolveProjectSelection(parsed, projects, {
     existingProjectConfig,
     pat,
     skipConfirm,
   });
+  const selected = selection.project;
   emit(ctx, 'app', 'Maker app selected', {
     app_id: selected.id,
     name: selected.name,
     user_id: selected.user_id,
   });
   ensureInitTargetCanRecordProject(targetDir, existingProjectConfig?.project_id, selected.id);
+
   saveProjectConfig(targetDir, {
     project_id: selected.id,
     user_id: selected.user_id || existingProjectConfig?.user_id,
@@ -708,6 +719,31 @@ async function runInit(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
     throw appendPatRecoveryUrl(error, parsed);
   });
   emit(ctx, 'clone', 'Maker project cloned or fetched', cloneResult);
+
+  // Best-effort, read-only cloud workspace notice after clone/fetch succeeds.
+  let cloudPrecheck: CloudWorkspacePrecheck | null = null;
+  let cloudNotice: CloudUncommittedNotice | null = null;
+  if (!selection.created) {
+    try {
+      cloudPrecheck = await inspectCloudWorkspaceBeforePull(selected.id, { pat });
+      cloudNotice = buildCloudUncommittedNotice(cloudPrecheck);
+      if (cloudNotice) {
+        emit(
+          ctx,
+          'cloud_workspace_notice',
+          String(sanitizeDiagnosticValue(`${cloudNotice.notice}${cloudNotice.suggestion}`)),
+          sanitizeDiagnosticValue({
+            app_id: selected.id,
+            ...cloudNotice,
+          }),
+          'warning'
+        );
+      }
+    } catch {
+      cloudPrecheck = null;
+      cloudNotice = null;
+    }
+  }
   await prepareDevKit(targetDir, ctx, {
     finalizeGitignore: true,
     forceInstall: true,
@@ -787,13 +823,67 @@ async function runInit(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
     }
   }
 
-  emit(ctx, 'done', 'TapTap Maker initialization completed', {
+  const syncVerification = buildInitSyncVerification(cloneResult, cloudPrecheck, cloudNotice);
+  const doneMessage = formatInitDoneMessage(syncVerification, cloudNotice);
+  emit(ctx, 'done', doneMessage, {
     target_dir: targetDir,
     app_id: selected.id,
+    sync_verification: sanitizeDiagnosticValue(syncVerification),
+    ...(cloudNotice ? { cloud_workspace: sanitizeDiagnosticValue(cloudNotice) } : {}),
     ...(workbenchResult ? { workbench: workbenchResult } : {}),
     next_step:
       'Restart or reload the AI client MCP session when you want MCP tools/resources to appear.',
   });
+}
+
+function buildInitSyncVerification(
+  cloneResult: {
+    status: 'cloned' | 'fetched';
+    branch?: string | null;
+    localHead?: string | null;
+    remoteHead?: string | null;
+    headMatchesRemote?: boolean | null;
+  },
+  cloudPrecheck: CloudWorkspacePrecheck | null,
+  cloudNotice: CloudUncommittedNotice | null
+): Record<string, unknown> {
+  return {
+    clone_status: cloneResult.status,
+    branch: cloneResult.branch ?? null,
+    local_head: cloneResult.localHead ?? null,
+    remote_head: cloneResult.remoteHead ?? null,
+    head_matches_remote: cloneResult.headMatchesRemote ?? null,
+    cloud_workspace_status: cloudPrecheck ? cloudPrecheck.status : 'new_project',
+    ...(cloudNotice
+      ? {
+          cloud_uncommitted_file_count: cloudNotice.fileCount,
+          cloud_uncommitted_files: cloudNotice.fileSummary,
+          cloud_suggestion: cloudNotice.suggestion,
+        }
+      : {}),
+  };
+}
+
+function formatInitDoneMessage(
+  verification: Record<string, unknown>,
+  cloudNotice: CloudUncommittedNotice | null
+): string {
+  const localHead =
+    typeof verification.local_head === 'string' ? verification.local_head.slice(0, 7) : null;
+  const remoteHead =
+    typeof verification.remote_head === 'string' ? verification.remote_head.slice(0, 7) : null;
+  const parts = ['TapTap Maker initialization completed'];
+  if (localHead && remoteHead) {
+    parts.push(
+      verification.head_matches_remote
+        ? `(HEAD ${localHead} matches origin)`
+        : `(local HEAD ${localHead} != remote ${remoteHead})`
+    );
+  }
+  if (cloudNotice) {
+    parts.push(`[${cloudNotice.notice}]`);
+  }
+  return parts.join(' ');
 }
 
 async function runDoctor(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
@@ -1674,9 +1764,11 @@ async function runUpgrade(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
   const targetDir = path.resolve(explicitTargetDir || process.cwd());
   const env = makerEnvOption(parsed);
   const ides = parseIdeList(stringOption(parsed, 'ide') || stringOption(parsed, 'ides') || '');
+  const pluginManaged = hasMakerPluginDistribution();
   const pluginDistribution = resolveMakerPluginDistribution();
+  const rawPluginDistribution = process.env.TAPTAP_MAKER_DISTRIBUTION?.trim() || undefined;
   let installResults: ReturnType<typeof installMcpConfigs> = [];
-  if (!pluginDistribution) {
+  if (!pluginManaged) {
     const prepared = await prepareMcpLauncher({ env, mode: mcpLauncherOption(parsed) });
     if (!prepared.ok) {
       writeMcpLauncherFailure(ctx, prepared);
@@ -1703,7 +1795,8 @@ async function runUpgrade(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
     restart_required: false,
     apply_mode: 'next_mcp_start',
     current_session: 'preserved',
-    plugin_distribution: pluginDistribution?.id,
+    plugin_distribution:
+      pluginDistribution?.id ?? (pluginManaged ? rawPluginDistribution : undefined),
   };
   if (!payload.ok) {
     process.exitCode = 1;
@@ -1715,14 +1808,16 @@ async function runUpgrade(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
 
   process.stdout.write(
     [
-      pluginDistribution
+      pluginManaged
         ? 'TapTap Maker project policy update completed'
         : payload.ok
           ? 'TapTap Maker upgrade completed'
           : 'TapTap Maker upgrade completed with errors',
       '',
-      ...(pluginDistribution
-        ? [`✓ Standalone MCP registration unchanged (${pluginDistribution.displayName} plugin)`]
+      ...(pluginManaged
+        ? [
+            `✓ Standalone MCP registration unchanged (${pluginDistribution ? `${pluginDistribution.displayName} plugin` : rawPluginDistribution || 'plugin'})`,
+          ]
         : installResults.map((result) => result.message)),
       '',
       agentsResult
@@ -1737,7 +1832,9 @@ async function runUpgrade(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
       '',
       pluginDistribution
         ? formatMakerPluginUpdateAction(pluginDistribution)
-        : 'Current MCP session remains unchanged and continues using the existing version.',
+        : pluginManaged
+          ? 'Updates for this plugin distribution are managed by its host client.'
+          : 'Current MCP session remains unchanged and continues using the existing version.',
       pluginDistribution
         ? 'The updated AGENTS.md policy is available to the current project.'
         : 'The updated package and AGENTS.md will take effect on the next MCP start or user-requested reconnect.',
@@ -1987,7 +2084,7 @@ async function resolveProjectSelection(
     pat: string;
     skipConfirm: boolean;
   }
-): Promise<MakerProjectSummary> {
+): Promise<{ project: MakerProjectSummary; created: boolean }> {
   const appId = stringOption(parsed, 'app_id') || parsed.positionals[0];
   const createNewProject = booleanOption(parsed, 'create');
   if (createNewProject && appId) {
@@ -1995,22 +2092,26 @@ async function resolveProjectSelection(
   }
 
   if (createNewProject) {
-    return createProjectFromInit(parsed, options);
+    return { project: await createProjectFromInit(parsed, options), created: true };
   }
 
   if (appId) {
-    return projects.find((project) => project.id === appId) || { id: appId };
+    return {
+      project: projects.find((project) => project.id === appId) || { id: appId },
+      created: false,
+    };
   }
 
   if (options.existingProjectConfig?.project_id) {
     const projectId = options.existingProjectConfig.project_id;
-    return (
-      projects.find((project) => project.id === projectId) || {
+    return {
+      project: projects.find((project) => project.id === projectId) || {
         id: projectId,
         user_id: options.existingProjectConfig.user_id,
         sce_endpoint: options.existingProjectConfig.sce_endpoint,
-      }
-    );
+      },
+      created: false,
+    };
   }
 
   if (projects.length === 0) {
@@ -2018,7 +2119,7 @@ async function resolveProjectSelection(
       throw new Error('No Maker apps found for this PAT. Use --create --name to create one.');
     }
     process.stdout.write(`${formatMakerProjectList(projects)}\n`);
-    return createProjectFromInit(parsed, options);
+    return { project: await createProjectFromInit(parsed, options), created: true };
   }
 
   if (options.skipConfirm) {
@@ -2042,7 +2143,7 @@ async function resolveProjectSelection(
       continue;
     }
     if (['0', 'n', 'new', 'create'].includes(normalized)) {
-      return createProjectFromInit(parsed, options);
+      return { project: await createProjectFromInit(parsed, options), created: true };
     }
 
     const visibleCount = showAll
@@ -2050,13 +2151,13 @@ async function resolveProjectSelection(
       : Math.min(MAKER_PROJECT_DEFAULT_TEXT_LIMIT, orderedProjects.length);
     const byIndex = Number(answer);
     if (Number.isInteger(byIndex) && byIndex >= 1 && byIndex <= visibleCount) {
-      return orderedProjects[byIndex - 1];
+      return { project: orderedProjects[byIndex - 1], created: false };
     }
     const selected = projects.find((project) => project.id === answer.trim());
     if (!selected) {
       throw new Error(`Unknown Maker app selection: ${answer}`);
     }
-    return selected;
+    return { project: selected, created: false };
   }
 }
 
@@ -3172,12 +3273,20 @@ export function formatMakerProjectList(
     .join('\n');
 }
 
-function emit(ctx: CliContext, step: string, message: string, data?: unknown): void {
+function emit(
+  ctx: CliContext,
+  step: string,
+  message: string,
+  data?: unknown,
+  status: 'ok' | 'warning' | 'action_required' | 'error' = 'ok'
+): void {
+  const safeMessage = String(sanitizeDiagnosticValue(message));
+  const safeData = data === undefined ? undefined : sanitizeDiagnosticValue(data);
   if (ctx.json) {
-    writeJson({ step, status: 'ok', message, data });
+    writeJson({ step, status, message: safeMessage, data: safeData });
     return;
   }
-  process.stdout.write(`${message}\n`);
+  process.stdout.write(`${safeMessage}\n`);
 }
 
 function emitProgress(ctx: CliContext, step: string, progress: MakerProjectProgress): void {

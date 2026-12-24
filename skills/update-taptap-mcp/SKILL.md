@@ -41,7 +41,7 @@ This workflow upgrades only the current machine and the current Maker project di
    version for the confirmed project:
 
 ```bash
-npx -y -p @taptap/maker-mcp@<TARGET_VERSION> taptap-maker upgrade --target-dir <PROJECT_DIR>
+npx -y -p @taptap/maker-mcp@<TARGET_VERSION> taptap-maker upgrade --target-dir "<PROJECT_DIR>"
 ```
 
 If the user only wants one client, pass `--ide codex`, `--ide cursor`, or `--ide claude`.
@@ -110,7 +110,7 @@ When a user upgrades MCP and later opens an old Maker project:
 2. If the `AGENTS.md` section reports `missing_file`, `missing_block`, or `outdated`, run:
 
 ```bash
-npx -y -p @taptap/maker-mcp@<TARGET_VERSION> taptap-maker agents update --target-dir <PROJECT_DIR>
+npx -y -p @taptap/maker-mcp@<TARGET_VERSION> taptap-maker agents update --target-dir "<PROJECT_DIR>"
 ```
 
 3. Tell the user the current session remains usable. The updated `AGENTS.md` instructions load on the
