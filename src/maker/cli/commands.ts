@@ -1835,7 +1835,7 @@ async function runUpgrade(parsed: ParsedArgs, ctx: CliContext): Promise<void> {
         : pluginManaged
           ? 'Updates for this plugin distribution are managed by its host client.'
           : 'Current MCP session remains unchanged and continues using the existing version.',
-      pluginDistribution
+      pluginManaged
         ? 'The updated AGENTS.md policy is available to the current project.'
         : 'The updated package and AGENTS.md will take effect on the next MCP start or user-requested reconnect.',
       '',
