@@ -1,5 +1,6 @@
 import { consoleThemeStyles } from '../webTheme.js';
 import { architecturePreviewStyles } from './architecturePreview.js';
+import { particleStyles } from './particleUi.js';
 import { projectAssetsStyles } from './projectAssetsUi.js';
 
 export const consoleStyles = String.raw`
@@ -182,11 +183,14 @@ body.sidebar-collapsed .theme-option{padding:0;width:30px;height:26px;justify-co
 .crumb-page{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .context{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);min-width:0}
 .navigation .context{justify-content:flex-end;min-width:max-content}
-.navigation #connection{flex-shrink:0}
+.navigation #connection,.navigation #agent-connection{flex-shrink:0}
 .navigation #context{padding:2px 9px;border-radius:var(--radius-pill);background:var(--soft);border:1px solid var(--border);font:11px/1.6 "SFMono-Regular",Consolas,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
-#connection{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:var(--radius-pill);background:var(--soft);border:1px solid var(--border);font-size:11px;font-weight:500;white-space:nowrap}
-#connection.good{color:var(--green);background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 22%,transparent)}
-#connection.good::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green)}
+#connection,#agent-connection{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:var(--radius-pill);background:var(--soft);border:1px solid var(--border);font-size:11px;font-weight:500;white-space:nowrap}
+#connection::before,#agent-connection::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+#connection.good,#agent-connection.good{color:var(--green);background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 22%,transparent)}
+#connection.pending,#agent-connection.pending{color:var(--warning);background:color-mix(in srgb,var(--warning) 10%,transparent);border-color:color-mix(in srgb,var(--warning) 24%,transparent)}
+#connection.bad,#agent-connection.bad{color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);border-color:color-mix(in srgb,var(--red) 24%,transparent)}
+#connection.unsupported,#agent-connection.unsupported{color:var(--muted);background:var(--soft);border-color:var(--border)}
 button.console-shutdown{flex-shrink:0;min-height:28px;padding:3px 10px;white-space:nowrap;background:transparent;color:var(--red);border-color:color-mix(in srgb,var(--red) 28%,var(--border));font-size:12px;border-radius:var(--radius-pill)}
 button.console-shutdown:hover:not(:disabled){background:color-mix(in srgb,var(--red) 12%,var(--soft));border-color:var(--red)}
 
@@ -721,7 +725,12 @@ button.document-entry.document-featured{color:var(--text);font-weight:500}
 .build-error-log{margin:0;padding:12px 14px;border-radius:var(--radius-sm);background:var(--soft);border:1px solid var(--border);font-family:"SFMono-Regular",Consolas,monospace;font-size:12px;line-height:1.55;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
 .build-error-copy-btn{width:100%;min-height:46px;padding:10px 18px;border-radius:var(--radius-sm);font-size:15px;font-weight:700;justify-content:center}
 .build-error-copy-btn.is-copied{background:var(--green,#16a34a);border-color:var(--green,#16a34a);color:#fff}
-.build-error-inline-actions{display:flex;justify-content:flex-end;margin-top:8px}
+.build-error-actions{display:grid;gap:8px}
+.build-error-bridge-status{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
+.build-error-bridge-status.is-ok{color:var(--green,#16a34a)}
+.build-error-bridge-status.is-warn{color:var(--amber,#d97706)}
+.build-error-bridge-status.is-err{color:var(--red)}
+.build-error-inline-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px}
 
 #ui-vision-settings{max-width:780px;padding:24px 28px;background:var(--surface);backdrop-filter:blur(8px);border:1px solid var(--border);border-radius:var(--radius-md)}
 #ui-vision-settings>h2{margin:0 0 8px;font-size:18px}
@@ -934,4 +943,5 @@ dialog.check-dialog,dialog.asset-detail{box-sizing:border-box;width:720px;max-wi
 @media(max-width:650px){.other-tabs button{flex:1;justify-content:center;padding:6px 10px;font-size:12px}#other-architecture{padding:14px}.motion-library-frame{height:calc(100dvh - 160px)}}
 ${architecturePreviewStyles}
 ${projectAssetsStyles}
+${particleStyles}
 `;
