@@ -1,7 +1,7 @@
 {
   "source_repo": "taptap/instant-games-open-mcp",
   "source_branch": "main",
-  "last_synced_sha": "ef484ed4ffbf34fc1015cdbf125653741d460f2f",
+  "last_synced_sha": "1354a1d61c5f11900da5b8d40c3d242907b3d214",
   "cutoff_date": "2026-12-31",
   "exclude_paths": [
     "legacy/**",

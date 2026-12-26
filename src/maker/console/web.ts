@@ -59,6 +59,7 @@ export function getConsoleHtml(): string {
         <button data-page="canvas" data-nav-icon="layers" title="自由画布"><span class="nav-label">自由画布</span></button>
         <button data-page="ui-editor" data-nav-icon="layoutTemplate" title="UI 编辑器"><span class="nav-label">UI 编辑器</span></button>
         <button data-page="svg-editor" data-nav-icon="penTool" title="SVG 编辑器"><span class="nav-label">SVG 编辑器</span></button>
+        <button data-page="particles" data-nav-icon="sparkles" title="粒子" disabled><span class="nav-label">粒子</span></button>
         <span id="plugin-tabs" class="plugin-tabs"></span>
       </div>
       <div class="nav-group">
@@ -83,7 +84,7 @@ export function getConsoleHtml(): string {
         <span id="stage-title" class="stage-title"><span class="crumb-group">工作区</span><span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-page">项目概览</span></span>
       </div>
       <div class="context">
-        <span id="context">正在连接本地服务</span><span id="connection" role="status">连接中</span>
+        <span id="context">正在连接本地服务</span><span id="connection" class="pending" role="status" title="正在连接 Maker工作台…">Maker工作台</span><span id="agent-connection" class="pending" role="status" title="正在检测 AI 客户端连接…">AI对话</span>
         <button id="close-canvas" type="button" class="dialog-close-icon" aria-label="关闭当前项目画布" title="关闭当前项目画布" hidden>×</button>
         <button id="console-shutdown" type="button" class="console-shutdown" disabled>关闭${MAKER_WORKBENCH_NAME}</button>
       </div>
@@ -167,9 +168,8 @@ export function getConsoleHtml(): string {
   <header class="dialog-title-row"><h2 id="git-pull-conflict-title">这些文件两边都改过</h2><form method="dialog"><button value="close" class="dialog-close-icon" aria-label="关闭" title="关闭">×</button></form></header>
   <p id="git-pull-conflict-summary"></p>
   <textarea id="git-pull-conflict-prompt" readonly aria-label="交给 AI 的提示词"></textarea>
-  <div class="actions">
-    <button id="git-pull-conflict-copy" type="button">复制给 AI</button>
-  </div>
+  <div id="git-pull-conflict-actions" class="actions"></div>
+  <p id="git-pull-conflict-status" class="build-error-bridge-status" hidden></p>
 </dialog>
 <dialog id="qrcode-result" aria-labelledby="qrcode-result-title">
   <header class="dialog-title-row"><h2 id="qrcode-result-title">扫码测试</h2><form method="dialog"><button value="close" autofocus class="dialog-close-icon" aria-label="关闭" title="关闭">×</button></form></header>

@@ -2065,6 +2065,26 @@ describe('Maker CLI commands', () => {
     expect(materializeMakerSelfLauncherMock).not.toHaveBeenCalled();
   });
 
+  test('external plugin-distributed upgrade text output reports host-managed policy update', async () => {
+    process.env.TAPTAP_MAKER_DISTRIBUTION = 'cindy_plugin';
+    saveProjectConfig(tempDir, {
+      project_id: 'app-1',
+      user_id: 'user-1',
+    });
+
+    await runMakerCli(['upgrade', '--target-dir', tempDir]);
+
+    const output = stdoutSpy.mock.calls.join('');
+    expect(output).toContain('TapTap Maker project policy update completed');
+    expect(output).toContain('✓ Standalone MCP registration unchanged (cindy_plugin)');
+    expect(output).toContain(
+      'Updates for this plugin distribution are managed by its host client.'
+    );
+    expect(output).toContain('The updated AGENTS.md policy is available to the current project.');
+    expect(output).not.toContain('The updated package and AGENTS.md will take effect');
+    expect(materializeMakerSelfLauncherMock).not.toHaveBeenCalled();
+  });
+
   test('upgrade without explicit target dir does not pin cwd into user-level MCP config', async () => {
     saveProjectConfig(tempDir, {
       project_id: 'app-1',

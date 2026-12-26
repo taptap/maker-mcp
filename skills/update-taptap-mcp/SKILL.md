@@ -43,6 +43,10 @@ This workflow upgrades only the current machine and the current Maker project di
 npx -y -p "@taptap/maker-mcp@<TARGET_VERSION>" taptap-maker upgrade --target-dir "<PROJECT_DIR>"
 ```
 
+Always keep `"@taptap/maker-mcp@<TARGET_VERSION>"` and `"<PROJECT_DIR>"` double-quoted so the
+command works identically in Windows PowerShell (preventing `@` splatting), Windows CMD, macOS zsh,
+and Linux bash.
+
 If the user only wants one client, pass `--ide codex`, `--ide cursor`, or `--ide claude`.
 
 If the user only wants to refresh the machine-level MCP command and no Maker project directory is

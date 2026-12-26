@@ -725,6 +725,7 @@ export interface OpenWorkbenchOptions {
   templateCategory?: string;
   templateQ?: string;
   sessionId?: string;
+  agentHost?: string;
   auto?: boolean;
   forceOpen?: boolean;
   noOpen?: boolean;
@@ -741,6 +742,8 @@ export interface OpenWorkbenchResult {
   opened: boolean;
   should_open_url?: boolean;
   url?: string;
+  instance_id?: string;
+  bridge_ipc_path?: string;
   projectKey?: string;
   file?: string;
   service_running?: boolean;
@@ -922,6 +925,15 @@ export async function openBrowser(
   });
 }
 
+function sanitizeAgentHostParam(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 32);
+  return cleaned || undefined;
+}
+
 function buildWorkbenchUrl(options: {
   origin: string;
   project?: { key: string; projectid?: string };
@@ -930,6 +942,7 @@ function buildWorkbenchUrl(options: {
   uiFile?: string;
   templateCategory?: string;
   templateQ?: string;
+  agentHost?: string;
 }): string {
   const query = new URLSearchParams();
   if (options.project?.projectid) {
@@ -949,6 +962,9 @@ function buildWorkbenchUrl(options: {
   if (options.page === 'canvas') {
     if (options.templateCategory) query.set('category', options.templateCategory);
     if (options.templateQ) query.set('template_q', options.templateQ);
+  }
+  if (options.agentHost) {
+    query.set('agent_host', options.agentHost);
   }
   return `${options.origin}/${query.size ? '?' + query : ''}`;
 }
@@ -1029,6 +1045,7 @@ export async function openWorkbench(
         .length > 1;
   }
 
+  const agentHost = sanitizeAgentHostParam(options.agentHost ?? env.TAPTAP_MAKER_AGENT_HOST);
   const url = buildWorkbenchUrl({
     origin: session.origin,
     project,
@@ -1037,6 +1054,7 @@ export async function openWorkbench(
     uiFile: options.uiFile,
     templateCategory: options.templateCategory,
     templateQ: options.templateQ,
+    agentHost,
   });
 
   const headlessReason = detectHeadlessBrowserReason({
@@ -1159,6 +1177,18 @@ export async function openWorkbench(
     }
   }
 
+  let bridgeIpcPath: string | undefined;
+  try {
+    const health = (await request(session, '/api/health', undefined, 1000)) as {
+      bridgeIpcPath?: unknown;
+    };
+    if (typeof health.bridgeIpcPath === 'string' && health.bridgeIpcPath) {
+      bridgeIpcPath = health.bridgeIpcPath;
+    }
+  } catch {
+    // Best-effort read-only discovery for host agent bridges.
+  }
+
   return {
     ok: true,
     status: 'ready',
@@ -1166,6 +1196,8 @@ export async function openWorkbench(
     opened,
     should_open_url: intent.shouldOpenUrl === true,
     url,
+    ...(session.instanceId ? { instance_id: session.instanceId } : {}),
+    ...(bridgeIpcPath ? { bridge_ipc_path: bridgeIpcPath } : {}),
     projectKey: project?.key,
     ...(options.uiFile ? { file: options.uiFile } : {}),
     service_running: true,
@@ -1298,6 +1330,7 @@ export async function runConsoleCli(
         : undefined;
   const templateQ = typeof options.template_q === 'string' ? options.template_q : undefined;
   const sessionId = typeof options.session_id === 'string' ? options.session_id : undefined;
+  const agentHost = typeof options.agent_host === 'string' ? options.agent_host : undefined;
 
   let result: OpenWorkbenchResult;
   try {
@@ -1307,6 +1340,7 @@ export async function runConsoleCli(
       templateCategory,
       templateQ,
       sessionId,
+      agentHost,
       auto: options.auto === true,
       forceOpen: options.force_open === true,
       ...(options.no_open !== undefined ? { noOpen: options.no_open === true } : {}),
