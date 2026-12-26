@@ -117,3 +117,37 @@ test('XML particle references round-trip once through import and local preview',
   );
   expect(files.get("particle/burst/glow&it's&amp;.png")?.toString()).toBe('texture');
 });
+
+test('project particle preview shares unpack limits for >256 dependencies and >16 MiB textures', () => {
+  const files = new Map<string, Buffer>();
+  const refs: string[] = [];
+  for (let i = 0; i < 260; i++) {
+    const tex = `t_${i}.png`;
+    files.set(tex, Buffer.from('x'));
+    refs.push(`<texture name="${tex}"/>`);
+  }
+  files.set('many.material', Buffer.from(refs.join('')));
+  files.set('flash.effect', Buffer.from('<Required material="many.material"/>'));
+  const manyImported = importParticle(root, 'many-deps', {
+    entry: 'flash.effect',
+    files,
+    duration: 1,
+  });
+  const manyPreview = projectParticleBundle(root, manyImported.path);
+  expect(manyPreview.files.size).toBe(262);
+
+  const largeBytes = Buffer.alloc(17 * 1024 * 1024, 1);
+  const largeDir = path.join(root, 'assets', 'particle', 'large-tex');
+  fs.mkdirSync(largeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(largeDir, 'big.effect'),
+    '<Required material="particle/large-tex/big.material"/>'
+  );
+  fs.writeFileSync(
+    path.join(largeDir, 'big.material'),
+    '<texture name="particle/large-tex/big.png"/>'
+  );
+  fs.writeFileSync(path.join(largeDir, 'big.png'), largeBytes);
+  const largePreview = projectParticleBundle(root, 'assets/particle/large-tex/big.effect');
+  expect(largePreview.files.get('particle/large-tex/big.png')?.length).toBe(17 * 1024 * 1024);
+});

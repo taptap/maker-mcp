@@ -883,8 +883,12 @@ export async function startConsoleServer(options: {
             pathname: url.pathname,
           })
         ) {
-          if (request.method !== 'GET' && request.method !== 'HEAD') touch();
-          else touchHeartbeat();
+          const isPassiveSvgRoute =
+            request.method === 'GET' ||
+            request.method === 'HEAD' ||
+            url.pathname === '/api/svg-editor/active-views';
+          if (isPassiveSvgRoute) touchHeartbeat();
+          else touch();
           return;
         }
         throw new ConsoleError('Not found.', 404);
@@ -1217,8 +1221,12 @@ export async function startConsoleServer(options: {
             registry: options.registry,
           })
         ) {
-          if (request.method !== 'GET' && request.method !== 'HEAD') touch();
-          else touchHeartbeat();
+          const isPassiveSvgRoute =
+            request.method === 'GET' ||
+            request.method === 'HEAD' ||
+            suffix === 'svg-editor/active-views';
+          if (isPassiveSvgRoute) touchHeartbeat();
+          else touch();
           return;
         }
         throw new ConsoleError('Not found.', 404);

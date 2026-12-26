@@ -1269,6 +1269,59 @@ describe('ConsoleAgentBridge (1-project-1-session Cindy IPC & 2h idle reclaim)',
     }
   });
 
+  test('reclaims after maxInactiveMs despite repeated standalone and project SVG active-views POSTs', async () => {
+    const root = createTempRoot();
+    const projectDir = makeFakeMakerProject(root, 'game-svg-active-views', 'proj_svg_av');
+    const registry = new ConsoleProjects(path.join(root, 'projects.json'));
+    const project = registry.add(projectDir);
+    let clock = 3_100_000;
+
+    const server = await startConsoleServer({
+      registry,
+      execute: async () => ({ ok: true }),
+      html: '<!doctype html><html><body>ok</body></html>',
+      version: '0.0.48-test',
+      instanceId: 'inst-svg-active-views-1',
+      agentBridgeDir: path.join(root, 'bridge'),
+      now: () => clock,
+      idleMs: 250,
+      maxInactiveMs: 600,
+    });
+
+    try {
+      let sequence = 0;
+      for (const [delta, target] of [
+        [150, `${server.origin}/api/svg-editor/active-views`],
+        [150, `${server.origin}/api/projects/${project.key}/svg-editor/active-views`],
+        [150, `${server.origin}/api/svg-editor/active-views`],
+        [200, `${server.origin}/api/projects/${project.key}/svg-editor/active-views`],
+      ] as const) {
+        clock += delta;
+        sequence += 1;
+        const res = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: server.origin },
+          body: JSON.stringify({
+            viewId: '11111111-1111-4111-8111-111111111111',
+            canvasId: '22222222-2222-4222-8222-222222222222',
+            sequence,
+            selectedNodeIds: [],
+            visible: true,
+            focused: false,
+          }),
+        });
+        expect(res.status).toBe(200);
+      }
+      await waitWithTimeout(
+        server.closed,
+        2000,
+        'Expected server to reclaim despite periodic SVG active-views POSTs'
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
   test('disconnects immediately on oversized unterminated IPC input without waiting for newline', async () => {
     const root = createTempRoot();
     const registry = new ConsoleProjects(path.join(root, 'projects.json'));

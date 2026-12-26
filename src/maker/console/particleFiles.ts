@@ -12,6 +12,8 @@ import { ConsoleError } from './types.js';
 
 const allowed = /\.(effect|material|shader|shaderinc|mdl|xml|png|jpe?g|webp|dds|ktx|tga)$/i;
 const maxBytes = 64 * 1024 * 1024;
+const maxFiles = 500;
+const maxFileBytes = 50 * 1024 * 1024;
 export interface ParticleBundle {
   entry: string;
   files: Map<string, Buffer>;
@@ -65,7 +67,7 @@ export async function unpackParticle(
         throw new ConsoleError('粒子包包含非法文件、重复路径或链接。');
       names.add(key);
       total += item.uncompressedSize;
-      if (files.size >= 500 || total > maxBytes || item.uncompressedSize > 50 * 1024 * 1024)
+      if (files.size >= maxFiles || total > maxBytes || item.uncompressedSize > maxFileBytes)
         throw new ConsoleError('粒子资源数量或大小超限。');
       const chunks: Buffer[] = [];
       for await (const chunk of await zip.openReadStreamPromise(item)) chunks.push(chunk);
@@ -257,7 +259,7 @@ export function projectParticleBundle(root: string, raw: string): ParticleBundle
     const stat = fs.statSync(file);
     if (!stat.isFile()) return;
     total += stat.size;
-    if (files.size >= 256 || total > maxBytes || stat.size > 16 * 1024 * 1024)
+    if (files.size >= maxFiles || total > maxBytes || stat.size > maxFileBytes)
       throw new ConsoleError('项目粒子预览资源超限。');
     files.set(name, fs.readFileSync(file));
     if (/\.(png|jpe?g|webp|dds|ktx|tga)$/i.test(name)) add(name.replace(/\.[^.]+$/, '.xml'));
