@@ -42,6 +42,10 @@ export function getMakerHome(): string {
   return process.env[MAKER_HOME_ENV] || getDefaultMakerHome();
 }
 
+function usesDefaultMakerHome(): boolean {
+  return !process.env[MAKER_HOME_ENV];
+}
+
 export function getJwtPath(): string {
   return getMakerCredentialPath('jwt.json');
 }
@@ -87,11 +91,13 @@ export function loadPat(): MakerPat | null {
     return pat;
   }
 
-  const legacyPatPath = getLegacyPatPath();
-  if (fs.existsSync(legacyPatPath)) {
-    const token = fs.readFileSync(legacyPatPath, 'utf8').trim();
-    if (token) {
-      return { token };
+  if (usesDefaultMakerHome()) {
+    const legacyPatPath = getLegacyPatPath();
+    if (fs.existsSync(legacyPatPath)) {
+      const token = fs.readFileSync(legacyPatPath, 'utf8').trim();
+      if (token) {
+        return { token };
+      }
     }
   }
 
@@ -111,9 +117,11 @@ export function clearPat(): void {
     fs.unlinkSync(patPath);
   }
 
-  const legacyPatPath = getLegacyPatPath();
-  if (fs.existsSync(legacyPatPath)) {
-    fs.unlinkSync(legacyPatPath);
+  if (usesDefaultMakerHome()) {
+    const legacyPatPath = getLegacyPatPath();
+    if (fs.existsSync(legacyPatPath)) {
+      fs.unlinkSync(legacyPatPath);
+    }
   }
 }
 

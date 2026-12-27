@@ -101,12 +101,21 @@ test('invalid id and missing credentials are rejected locally', async () => {
   r.input.params.set('id', '-'.repeat(36));
   await expect(r.run()).rejects.toMatchObject({ status: 400 });
   jest.mocked(getManualMakerPat).mockReturnValue(null);
-  await expect(route('list').run()).rejects.toMatchObject({ status: 401 });
+  await expect(route('list').run()).rejects.toMatchObject({
+    status: 401,
+    message: expect.stringContaining('taptap-maker login'),
+  });
   expect(fetch).not.toHaveBeenCalled();
 });
-test.each([401, 403])('preserves HTTP %i', async (status) => {
+test.each([
+  [401, '已过期或凭证无效'],
+  [403, '暂无粒子库访问权限'],
+])('preserves HTTP %i with distinct auth guidance', async (status, expectedText) => {
   jest.mocked(fetch).mockResolvedValueOnce(new Response('', { status }));
-  await expect(route('list').run()).rejects.toMatchObject({ status });
+  await expect(route('list').run()).rejects.toMatchObject({
+    status,
+    message: expect.stringContaining(expectedText),
+  });
 });
 test.each([
   ['list', 'not json'],

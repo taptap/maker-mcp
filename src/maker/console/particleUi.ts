@@ -213,15 +213,17 @@ function renderParticles(effectPath){
     veil.hidden=false;veil.textContent='请选择一个粒子特效';
     list.replaceChildren();
   }
-  async function load(pageNumber=1,focusPath){
+  async function load(pageNumber=1,focusPath,moreBtn){
     const seq=++sequence;
     listRequest?.abort();listRequest=new AbortController();
     clearTimeout(searchTimer);
     if(pageNumber===1)clearSelection();
     status.replaceChildren(node('span',undefined,'loading-spinner'),node('span',local?'正在扫描项目粒子…':'正在加载公共粒子库…'));
     try{
-      const data=await api(base+(local?'project/list':'list?'+query+'&page='+pageNumber),{controller:listRequest});
+      const qs=query.toString();
+      const data=await api(base+(local?'project/list':'list?'+(qs?qs+'&':'')+'page='+pageNumber),{controller:listRequest});
       if(closed||seq!==sequence)return;
+      moreBtn?.remove();
       const items=local?data.effects.map(id=>({id,name:id.split('/').pop()})):data.particles;
       // An explicit project file can fall outside a bounded scan. Preview it by its exact path.
       if(local && focusPath && !data.effects.includes(focusPath)) {
@@ -238,9 +240,21 @@ function renderParticles(effectPath){
         if(focusPath)cards[i].scrollIntoView({block:'nearest'});
       }
       if(!local && data.pagination.hasMore){
-        const more=button('加载更多',()=>{more.remove();load(pageNumber+1);},{className:'fx-more'});list.append(more);
+        const more=button('加载更多',()=>{
+          more.disabled=true;
+          more.replaceChildren(node('span',undefined,'loading-spinner'),node('span','正在加载更多…'));
+          load(pageNumber+1,undefined,more);
+        },{className:'fx-more'});list.append(more);
       }
-    }catch(e){if(!closed && seq===sequence) status.replaceChildren(node('span',e.message,'fx-error'),button('重试',()=>load(pageNumber,focusPath)));}
+    }catch(e){
+      if(!closed && seq===sequence){
+        status.replaceChildren(node('span',e.message,'fx-error'),button('重试',()=>load(pageNumber,focusPath,moreBtn)));
+        if(moreBtn && moreBtn.isConnected){
+          moreBtn.disabled=false;
+          moreBtn.replaceChildren(node('span','加载失败，点击重试'));
+        }
+      }
+    }
   }
   function change(field,value){
     if(value)query.set(field,value);else query.delete(field);

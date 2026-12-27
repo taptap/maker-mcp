@@ -31,12 +31,13 @@ async function download(response: http.ServerResponse, url: string, limit: numbe
     });
     if (!res.ok || !res.body) {
       await res.body?.cancel();
-      throw new ConsoleError(
-        [401, 403].includes(res.status)
-          ? '请检查 Maker 登录状态和粒子库访问权限。'
-          : 'Maker 粒子资源请求失败（HTTP ' + res.status + '）。',
-        res.status || 502
-      );
+      const message =
+        token && res.status === 401
+          ? 'Maker 登录状态已过期或凭证无效。请运行 taptap-maker login 重新登录后点击重试。'
+          : res.status === 403
+            ? '当前 Maker 账号暂无粒子库访问权限，请确认账号权限或切换账号后重试。'
+            : 'Maker 粒子资源请求失败（HTTP ' + res.status + '）。';
+      throw new ConsoleError(message, res.status || 502);
     }
     let size = 0;
     const chunks: Uint8Array[] = [];
@@ -170,7 +171,12 @@ export async function handleParticles(input: {
   )
     throw new ConsoleError('Not found.', 404);
   const token = (getManualMakerPat() || loadPat() || getManualMakerJwt() || loadJwt())?.token;
-  if (!token) throw new ConsoleError('请先登录 Maker 或配置 PAT，再加载公共粒子库。', 401);
+  if (!token) {
+    throw new ConsoleError(
+      '未检测到 Maker 登录状态。请先运行 taptap-maker login（或在插件设置中配置 PAT）后再点击重试。',
+      401
+    );
+  }
   const base = getMakerApiBaseUrl(getMakerEnvironment(undefined, root)) + '/particles';
   if (suffix === 'particles/list') {
     const query = new URLSearchParams({
