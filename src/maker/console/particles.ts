@@ -174,7 +174,7 @@ export async function handleParticles(input: {
   const base = getMakerApiBaseUrl(getMakerEnvironment(undefined, root)) + '/particles';
   if (suffix === 'particles/list') {
     const query = new URLSearchParams({
-      pageSize: '24',
+      pageSize: '48',
       includeCounts: 'false',
       sort: params.get('q') ? 'relevance' : 'newest',
     });

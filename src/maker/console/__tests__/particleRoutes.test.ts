@@ -133,6 +133,37 @@ test('a changed binding blocks import after download', async () => {
   r.input.resolveRoot.mockReturnValueOnce('/other');
   await expect(r.run()).rejects.toMatchObject({ status: 409 });
 });
+test('list requests 48 particles per page', async () => {
+  const particle = {
+    id,
+    name: 'Flash',
+    slug: 'flash',
+    entryPath: 'flash.effect',
+    category: 'combat',
+    hasThumbnail: true,
+    tags: ['hit'],
+  };
+  jest.mocked(fetch).mockResolvedValueOnce(
+    new Response(
+      JSON.stringify({
+        particles: [particle],
+        pagination: { total: 49, page: 1, pageSize: 48, totalPages: 2, hasMore: true },
+      }),
+      { headers: { 'Content-Type': 'application/json' } }
+    )
+  );
+  const r = route('list');
+  r.input.params = new URLSearchParams();
+  await r.run();
+  expect(fetch).toHaveBeenCalledWith(
+    'https://maker.taptap.cn/api/v1/particles?pageSize=48&includeCounts=false&sort=newest',
+    expect.objectContaining({ redirect: 'error' })
+  );
+  expect(r.input.json).toHaveBeenCalledWith(200, {
+    particles: [particle],
+    pagination: { total: 49, page: 1, pageSize: 48, totalPages: 2, hasMore: true },
+  });
+});
 test('client disconnect aborts the download', async () => {
   const r = route('list');
   jest.mocked(fetch).mockImplementationOnce(async (_, init) => {
