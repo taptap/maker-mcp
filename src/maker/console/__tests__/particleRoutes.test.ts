@@ -3,10 +3,11 @@ import { handleParticles } from '../particles.js';
 import { ConsoleError } from '../types.js';
 import { createCanvasZip } from '../../canvas/zipArchive.js';
 import { getManualMakerPat } from '../../auth/pat.js';
+import { loadPat } from '../../storage.js';
 
 jest.mock('../../auth/pat.js', () => ({ getManualMakerPat: jest.fn() }));
 jest.mock('../../auth/jwt.js', () => ({ getManualMakerJwt: () => null }));
-jest.mock('../../storage.js', () => ({ loadPat: () => null, loadJwt: () => null }));
+jest.mock('../../storage.js', () => ({ loadPat: jest.fn(() => null), loadJwt: () => null }));
 const id = '01a2a4dc-a17d-7470-a1d9-a8d46f71ed3e';
 const shell =
   'engineReady loadBundle liveControl warmupReady startPlayback liveState hostOrigin + "/api/v1/particles/live-host/"';
@@ -43,6 +44,7 @@ beforeEach(() => {
   jest
     .mocked(getManualMakerPat)
     .mockReturnValue({ token: 'fixture' } as NonNullable<ReturnType<typeof getManualMakerPat>>);
+  jest.mocked(loadPat).mockReturnValue(null);
 });
 afterEach(() => {
   process.env = env;
@@ -108,13 +110,24 @@ test('invalid id and missing credentials are rejected locally', async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 test.each([
-  [401, '已过期或凭证无效'],
+  [401, '环境变量'],
   [403, '暂无粒子库访问权限'],
-])('preserves HTTP %i with distinct auth guidance', async (status, expectedText) => {
+])('preserves HTTP %i with distinct env-token auth guidance', async (status, expectedText) => {
   jest.mocked(fetch).mockResolvedValueOnce(new Response('', { status }));
   await expect(route('list').run()).rejects.toMatchObject({
     status,
     message: expect.stringContaining(expectedText),
+  });
+});
+test('401 with disk PAT suggests taptap-maker login', async () => {
+  jest.mocked(getManualMakerPat).mockReturnValue(null);
+  jest
+    .mocked(loadPat)
+    .mockReturnValue({ token: 'disk-fixture' } as NonNullable<ReturnType<typeof loadPat>>);
+  jest.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 401 }));
+  await expect(route('list').run()).rejects.toMatchObject({
+    status: 401,
+    message: expect.stringContaining('taptap-maker login'),
   });
 });
 test.each([

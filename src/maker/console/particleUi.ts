@@ -218,6 +218,10 @@ function renderParticles(effectPath){
     listRequest?.abort();listRequest=new AbortController();
     clearTimeout(searchTimer);
     if(pageNumber===1)clearSelection();
+    if(moreBtn && moreBtn.isConnected){
+      moreBtn.disabled=true;
+      moreBtn.replaceChildren(node('span',undefined,'loading-spinner'),node('span','正在加载更多…'));
+    }
     status.replaceChildren(node('span',undefined,'loading-spinner'),node('span',local?'正在扫描项目粒子…':'正在加载公共粒子库…'));
     try{
       const qs=query.toString();
@@ -240,11 +244,7 @@ function renderParticles(effectPath){
         if(focusPath)cards[i].scrollIntoView({block:'nearest'});
       }
       if(!local && data.pagination.hasMore){
-        const more=button('加载更多',()=>{
-          more.disabled=true;
-          more.replaceChildren(node('span',undefined,'loading-spinner'),node('span','正在加载更多…'));
-          load(pageNumber+1,undefined,more);
-        },{className:'fx-more'});list.append(more);
+        const more=button('加载更多',()=>load(pageNumber+1,undefined,more),{className:'fx-more'});list.append(more);
       }
     }catch(e){
       if(!closed && seq===sequence){
