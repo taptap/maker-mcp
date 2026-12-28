@@ -24,8 +24,12 @@ export interface MakerProjectProgress {
 export type MakerProjectProgressHandler = (progress: MakerProjectProgress) => void;
 
 /** Reads stdout. Rejects with GitCommandError. */
-export async function readGit(args: string[], cwd: string): Promise<string> {
-  return (await runGit(args, { cwd })).stdout;
+export async function readGit(
+  args: string[],
+  cwd: string,
+  options?: { input?: string }
+): Promise<string> {
+  return (await runGit(args, { cwd, ...options })).stdout;
 }
 
 /** Reads stdout synchronously. Throws GitCommandError. */

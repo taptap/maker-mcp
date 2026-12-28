@@ -534,8 +534,6 @@ const GIT_LFS_POINTER_RE =
   /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:[0-9a-f]{64}\r?\nsize \d+\r?\n?$/;
 const GIT_ATTRIBUTES_LFS_RE = /(?:^|\s)filter=lfs(?:\s|$)/m;
 const MAX_LFS_WARNING_SAMPLE = 5;
-const CHECK_ATTR_MAX_BATCH_FILES = 50;
-const CHECK_ATTR_MAX_BATCH_CHARS = 4000;
 const LFS_INSPECT_CONCURRENCY = 8;
 
 async function hasAnyLfsGitattributes(target: string, attrFiles: string[]): Promise<boolean> {
@@ -552,12 +550,14 @@ async function hasAnyLfsGitattributes(target: string, attrFiles: string[]): Prom
   return false;
 }
 
-async function filterLfsTrackedBatch(target: string, batch: string[]): Promise<string[]> {
+async function filterLfsTrackedPaths(target: string, paths: string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
   let raw = '';
   try {
     raw = await readGit(
-      ['-c', 'core.quotepath=false', 'check-attr', '-z', 'filter', '--', ...batch],
-      target
+      ['-c', 'core.quotepath=false', 'check-attr', '--stdin', '-z', 'filter'],
+      target,
+      { input: `${paths.join('\0')}\0` }
     );
   } catch {
     return [];
@@ -594,18 +594,18 @@ async function isUnsmudgedLfsPointerFile(fullPath: string): Promise<boolean> {
   }
 }
 
-async function collectUnsmudgedPointersFromBatch(
+async function collectUnsmudgedPointers(
   target: string,
   lfsPaths: string[],
-  remaining: number
+  limit: number
 ): Promise<string[]> {
-  if (lfsPaths.length === 0 || remaining <= 0) return [];
+  if (lfsPaths.length === 0 || limit <= 0) return [];
   const flags = new Array<boolean>(lfsPaths.length).fill(false);
   let cursor = 0;
   let found = 0;
 
   const worker = async (): Promise<void> => {
-    while (found < remaining) {
+    while (found < limit) {
       const i = cursor;
       if (i >= lfsPaths.length) return;
       cursor += 1;
@@ -619,7 +619,7 @@ async function collectUnsmudgedPointersFromBatch(
   const workerCount = Math.min(LFS_INSPECT_CONCURRENCY, lfsPaths.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
   const matched: string[] = [];
-  for (let i = 0; i < lfsPaths.length && matched.length < remaining; i += 1) {
+  for (let i = 0; i < lfsPaths.length && matched.length < limit; i += 1) {
     if (flags[i]) matched.push(lfsPaths[i]);
   }
   return matched;
@@ -651,33 +651,12 @@ async function inspectUnsmudgedLfsPointersWarning(target: string): Promise<strin
     return null;
   }
 
-  const pointerFiles: string[] = [];
-  const targetSampleLimit = MAX_LFS_WARNING_SAMPLE + 1;
-  let index = 0;
-  while (index < trackedFiles.length && pointerFiles.length < targetSampleLimit) {
-    const batch: string[] = [];
-    let chars = 0;
-    while (index < trackedFiles.length && batch.length < CHECK_ATTR_MAX_BATCH_FILES) {
-      const next = trackedFiles[index];
-      if (batch.length > 0 && chars + next.length + 1 > CHECK_ATTR_MAX_BATCH_CHARS) {
-        break;
-      }
-      batch.push(next);
-      chars += next.length + 1;
-      index += 1;
-    }
-
-    const lfsPaths = await filterLfsTrackedBatch(target, batch);
-    if (lfsPaths.length === 0) continue;
-
-    const batchMatches = await collectUnsmudgedPointersFromBatch(
-      target,
-      lfsPaths,
-      targetSampleLimit - pointerFiles.length
-    );
-    pointerFiles.push(...batchMatches);
+  const lfsPaths = await filterLfsTrackedPaths(target, trackedFiles);
+  if (lfsPaths.length === 0) {
+    return null;
   }
 
+  const pointerFiles = await collectUnsmudgedPointers(target, lfsPaths, MAX_LFS_WARNING_SAMPLE + 1);
   if (pointerFiles.length === 0) {
     return null;
   }
