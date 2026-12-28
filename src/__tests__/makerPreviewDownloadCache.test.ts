@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { openPreviewDownloadCache } from '../maker/preview/downloadCache.js';
+import {
+  openPreviewDownloadCache,
+  resolveWindowsDownloadCacheTempDir,
+} from '../maker/preview/downloadCache.js';
 
 let directory: string;
 const allocated = new Set<string>();
@@ -161,4 +164,100 @@ test.each([
 ])('rejects a non-preview URL: %s', (url) => {
   open();
   expect(() => open(url)).toThrow(/protected loopback project URL/);
+});
+
+test('falls back from a deleted or non-dir TEMP to trusted absolute Windows Temp directories only', () => {
+  const fakeLocalAppData = path.join(directory, 'local-app-data');
+  const localAppDataTemp = path.join(fakeLocalAppData, 'Temp');
+  fs.mkdirSync(localAppDataTemp, { recursive: true });
+  const fakeHome = path.join(directory, 'home');
+  const homeAppDataTemp = path.join(fakeHome, 'AppData', 'Local', 'Temp');
+  fs.mkdirSync(homeAppDataTemp, { recursive: true });
+  const deletedEphemeral = path.join(directory, 'dsh-win-bash-7884-deleted');
+
+  expect(
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: deletedEphemeral,
+      localAppData: fakeLocalAppData,
+      homeDir: path.join(directory, 'no-such-home'),
+    })
+  ).toBe(fs.realpathSync(localAppDataTemp));
+
+  // Falls back to homeDir/AppData/Local/Temp when LOCALAPPDATA/Temp is missing.
+  expect(
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: deletedEphemeral,
+      localAppData: path.join(directory, 'missing-local-app-data'),
+      homeDir: fakeHome,
+    })
+  ).toBe(fs.realpathSync(homeAppDataTemp));
+
+  // Never falls back to an arbitrary parent directory (such as a project dir or cwd).
+  expect(() =>
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: deletedEphemeral,
+      localAppData: path.join(directory, 'missing-local-app-data'),
+      homeDir: path.join(directory, 'no-such-home'),
+    })
+  ).toThrow(/ENOENT/);
+  expect(() =>
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: 'missing-relative-temp',
+      localAppData: 'relative-local-app-data',
+      homeDir: 'relative-home',
+    })
+  ).toThrow(/ENOENT/);
+
+  // If TEMP points to a file instead of a directory, fall back cleanly as well.
+  const fileAsTemp = path.join(directory, 'not-a-dir');
+  fs.writeFileSync(fileAsTemp, 'x');
+  expect(
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: fileAsTemp,
+      localAppData: fakeLocalAppData,
+      homeDir: path.join(directory, 'no-such-home'),
+    })
+  ).toBe(fs.realpathSync(localAppDataTemp));
+
+  // If primary TEMP is ENOENT and a fallback throws EACCES with no usable candidate, surface EACCES.
+  const realpathOrig = fs.realpathSync;
+  const realpathSpy = jest.spyOn(fs, 'realpathSync').mockImplementation(((
+    target: fs.PathLike,
+    options?: any
+  ) => {
+    if (String(target) === localAppDataTemp) {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    }
+    return realpathOrig(target, options);
+  }) as typeof fs.realpathSync);
+  try {
+    expect(() =>
+      resolveWindowsDownloadCacheTempDir({
+        tmpDir: deletedEphemeral,
+        localAppData: fakeLocalAppData,
+        homeDir: path.join(directory, 'no-such-home'),
+      })
+    ).toThrow(/EACCES/);
+  } finally {
+    realpathSpy.mockRestore();
+  }
+});
+
+test('openPreviewDownloadCache recovers when os.tmpdir() points to a deleted ephemeral directory', () => {
+  const deletedEphemeral = path.join(directory, 'dsh-win-bash-gone');
+  const tmpSpy = jest.spyOn(os, 'tmpdir').mockReturnValue(deletedEphemeral);
+  const prevLocalAppData = process.env.LOCALAPPDATA;
+  const fakeLocalAppData = path.join(directory, 'local-app-data');
+  const localTemp = path.join(fakeLocalAppData, 'Temp');
+  fs.mkdirSync(localTemp, { recursive: true });
+  process.env.LOCALAPPDATA = fakeLocalAppData;
+  try {
+    const cache = open(firstUrl, 'win32', path.join(directory, 'storage'));
+    expect(path.dirname(cache.root)).toBe(fs.realpathSync(localTemp));
+    expect(fs.existsSync(path.join(cache.root, '.maker-preview-owner.json'))).toBe(true);
+  } finally {
+    tmpSpy.mockRestore();
+    if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = prevLocalAppData;
+  }
 });

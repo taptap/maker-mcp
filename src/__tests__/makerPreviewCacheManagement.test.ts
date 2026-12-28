@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ensurePreviewWorkspace, previewWorkspace } from '../maker/preview/workspace.js';
 import { previewCacheUsage, clearPreviewCache } from '../maker/preview/cacheManagement.js';
+import * as downloadCache from '../maker/preview/downloadCache.js';
 import { previewDirectory } from '../maker/preview/protocol.js';
 import {
   createValidationRun,
@@ -173,3 +174,53 @@ test('existing unowned directories and tracked cache files are never overwritten
     expect(fs.readFileSync(path.join(root, 'outside/data'), 'utf8')).toBe('outside');
   }
 );
+
+test('unreadable Windows download cache temp dir records a warning and marks usage incomplete', async () => {
+  const directory = project('win-temp-eacces');
+  const blockedTemp = path.join(root, 'blocked-temp');
+  fs.mkdirSync(blockedTemp, { recursive: true });
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    // 1. EACCES during temp dir resolution must record a warning and set complete=false.
+    const resolveSpy = jest
+      .spyOn(downloadCache, 'resolveWindowsDownloadCacheTempDir')
+      .mockImplementation(() => {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      });
+    try {
+      const usage = await previewCacheUsage(directory);
+      expect(usage.complete).toBe(false);
+      expect(usage.warnings.some((warning) => warning.includes('Windows 下载缓存目录'))).toBe(true);
+      expect(usage.total_categories['windows-downloads']).toBe(0);
+    } finally {
+      resolveSpy.mockRestore();
+    }
+
+    // 2. EACCES when listing the resolved temp dir must also record a warning via inspectEntries.
+    const resolvedSpy = jest
+      .spyOn(downloadCache, 'resolveWindowsDownloadCacheTempDir')
+      .mockReturnValue(blockedTemp);
+    const readdirOrig = fs.promises.readdir;
+    const readdirSpy = jest.spyOn(fs.promises, 'readdir').mockImplementation((async (
+      target: fs.PathLike,
+      options?: any
+    ) => {
+      if (String(target) === blockedTemp) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return readdirOrig(target, options);
+    }) as typeof fs.promises.readdir);
+    try {
+      const usage = await previewCacheUsage(directory);
+      expect(usage.complete).toBe(false);
+      expect(usage.warnings.some((warning) => warning.includes(blockedTemp))).toBe(true);
+      expect(usage.total_categories['windows-downloads']).toBe(0);
+    } finally {
+      readdirSpy.mockRestore();
+      resolvedSpy.mockRestore();
+    }
+  } finally {
+    if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+  }
+});

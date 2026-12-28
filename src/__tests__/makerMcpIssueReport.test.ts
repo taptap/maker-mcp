@@ -980,6 +980,139 @@ describe('Maker MCP issue report', () => {
     }
   });
 
+  test('redacts Windows 8.3 short home paths safely across verified, other-user, fallback, escaped, and boundary cases', () => {
+    const baseDiagnostics = {
+      occurred_at: '2026-12-28T00:00:00.000Z',
+      os_arch: 'win32 x64',
+      node_version: 'v22.23.2',
+      maker_package_version: '0.0.48',
+      process_cwd: 'C:\\Users\\VeryLongUsername\\project',
+      target_dir: 'C:\\Users\\VeryLongUsername\\project',
+      project_context: { status: 'not_bound' as const, source: 'none' as const },
+      client_config: { status: 'not_checked' as const, reason: 'active_client_not_provided' },
+      mcp_verify: { status: 'not_applicable' },
+      network_proxy: {
+        http_proxy_configured: false,
+        https_proxy_configured: false,
+        no_proxy_configured: false,
+      },
+    };
+
+    // 1. Unresolvable on current host -> privacy-conservative fallback under same parent + AppData,
+    //    with escaped JSON backslashes, mixed separators, and strict segment boundary (VERYLO~10 untouched).
+    const shortTemp = 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp';
+    const fallbackIssue = buildMakerMcpIssue({
+      context: {
+        summary:
+          "win32 preview.start 失败：ENOENT: lstat 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp\\maker-cache-abc\\.maker-preview-owner.json'",
+        error_message:
+          'Failed at c:/users/verylo~1/AppData/Local/Temp/dsh-win-bash-1 and C:\\Users/verylo~1\\AppData/Local/Temp/mixed and C:\\Users\\C34A~1\\AppData\\Local\\Temp\\x',
+        error_data: {
+          output: JSON.stringify({ file: shortTemp, longFile: 'C:\\Users\\VeryLongUsername\\a' }),
+          shared_temp: 'D:\\SharedTemp\\maker-cache-xyz',
+          other_user: 'C:\\Users\\OTHER~1\\Documents\\file.txt',
+          similar_short_user: 'C:\\Users\\VERYLO~10\\AppData\\Local\\Temp\\keep',
+        },
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: 'C:\\Users\\VeryLongUsername',
+      environment: {
+        TEMP: shortTemp,
+        TMP: 'C:\\Users\\C34A~1\\AppData\\Local\\Temp',
+      },
+    });
+
+    expect(fallbackIssue.title).not.toMatch(/VERYLO~1(?![0-9])/iu);
+    expect(fallbackIssue.body).not.toMatch(/VERYLO~1(?![0-9])/iu);
+    expect(fallbackIssue.body).not.toContain('C34A~1');
+    expect(fallbackIssue.body).not.toContain('VeryLongUsername');
+    expect(fallbackIssue.body).toContain(
+      '~\\\\AppData\\\\Local\\\\Temp\\\\maker-cache-abc\\\\.maker-preview-owner.json'
+    );
+    expect(fallbackIssue.body).toContain('~/AppData/Local/Temp/dsh-win-bash-1');
+    expect(fallbackIssue.body).toContain('~\\\\AppData/Local/Temp/mixed');
+    expect(fallbackIssue.body).toContain('D:\\\\SharedTemp\\\\maker-cache-xyz');
+    expect(fallbackIssue.body).toContain('C:\\\\Users\\\\OTHER~1\\\\Documents\\\\file.txt');
+    expect(fallbackIssue.body).toContain(
+      'C:\\\\Users\\\\VERYLO~10\\\\AppData\\\\Local\\\\Temp\\\\keep'
+    );
+
+    // 2. realpathSync.native confirms alias matches homeDir vs points to another user.
+    const nativeRealpath = fs.realpathSync.native;
+    const realpathSpy = jest
+      .spyOn(fs.realpathSync, 'native')
+      .mockImplementation((target: fs.PathLike, options?: any) => {
+        const text = String(target);
+        if (text === 'C:\\Users\\VERIF~1') return 'C:\\Users\\VeryLongUsername';
+        if (text === 'C:\\Users\\OTHER~2') return 'C:\\Users\\SomeoneElse';
+        return nativeRealpath(target, options);
+      });
+    try {
+      const verifiedIssue = buildMakerMcpIssue({
+        context: {
+          summary: 'Checked C:\\Users\\VERIF~1\\AppData and C:\\Users\\OTHER~2\\AppData',
+        },
+        diagnostics: baseDiagnostics,
+        homeDir: 'C:\\Users\\VeryLongUsername',
+        environment: {
+          TEMP: 'C:\\Users\\VERIF~1\\AppData\\Local\\Temp',
+          TMP: 'C:\\Users\\OTHER~2\\AppData\\Local\\Temp',
+        },
+      });
+      expect(verifiedIssue.body).not.toContain('VERIF~1');
+      expect(verifiedIssue.body).toContain('~\\\\AppData');
+      expect(verifiedIssue.body).toContain('C:\\\\Users\\\\OTHER~2\\\\AppData');
+    } finally {
+      realpathSpy.mockRestore();
+    }
+
+    // 3. Non-drive home paths (UNC and POSIX) preserve cross-separator redaction and boundary checks.
+    const uncIssue = buildMakerMcpIssue({
+      context: {
+        summary:
+          'UNC //server/profiles/TestUser/f.txt and \\\\server\\profiles\\TestUser\\g.txt and //server/profiles/TestUser2/h.txt',
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: '\\\\server\\profiles\\TestUser',
+      environment: {},
+    });
+    expect(uncIssue.body).toContain('~/f.txt');
+    expect(uncIssue.body).toContain('~\\\\g.txt');
+    expect(uncIssue.body).toContain('//server/profiles/TestUser2/h.txt');
+
+    const posixIssue = buildMakerMcpIssue({
+      context: {
+        summary: 'POSIX /Users/alice/f.txt and \\Users\\alice\\g.txt and /Users/alice2/h.txt',
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: '/Users/alice',
+      environment: {},
+    });
+    expect(posixIssue.body).toContain('~/f.txt');
+    expect(posixIssue.body).toContain('~\\\\g.txt');
+    expect(posixIssue.body).toContain('/Users/alice2/h.txt');
+
+    // 4. Sentence-ending Chinese/English punctuation redacts home dir in title & body while preserving .other suffixes.
+    const punctuationIssue = buildMakerMcpIssue({
+      context: {
+        summary:
+          '用户目录为C:\\Users\\VeryLongUsername。Cannot use C:\\Users\\VeryLongUsername. Access C:\\Users\\VeryLongUsername? Check C:\\Users\\VeryLongUsername! Keep C:\\Users\\VeryLongUsername.other\\f',
+        error_message:
+          'See C:\\Users\\VeryLongUsername. Why C:\\Users\\VeryLongUsername? Fix C:\\Users\\VERYLO~1! Also C:\\Users\\VERYLO~1。',
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: 'C:\\Users\\VeryLongUsername',
+      environment: {
+        TEMP: shortTemp,
+      },
+    });
+    expect(punctuationIssue.title).toContain('用户目录为~。Cannot use ~. Access ~? Check ~!');
+    expect(punctuationIssue.title).toContain('Keep C:\\Users\\VeryLongUsername.other\\f');
+    expect(punctuationIssue.body).toContain('用户目录为~。Cannot use ~. Access ~? Check ~!');
+    expect(punctuationIssue.body).toContain('See ~. Why ~? Fix ~! Also ~。');
+    expect(punctuationIssue.body).toContain('C:\\\\Users\\\\VeryLongUsername.other\\\\f');
+  });
+
   test('turns missing GitHub CLI, auth, and network failures into manual fallback', () => {
     const issue = { title: '[Maker MCP] timeout', body: 'sanitized body' };
     const missing = submitMakerMcpIssue(issue, {

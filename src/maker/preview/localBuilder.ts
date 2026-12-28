@@ -270,6 +270,7 @@ def main() -> None:
     from build_steps.step_load_config import LoadConfigStep
     from build_steps.step_scan_local_resources import ScanLocalResourcesStep
     from build_types import AssetDir
+    from meta_cache import LazyMetaCache
     import project_builder
 
     # 1. Redirect asset_dirs directly to --source-root while keeping original prefix for fs_path.
@@ -302,6 +303,23 @@ def main() -> None:
         return orig_generate_meta(self, ctx, file_path, meta_path)
 
     ScanLocalResourcesStep._generate_meta = patched_generate_meta
+
+    # 3. Guard LazyMetaCache._resolve_path_to_uuid against Windows WinError 123 (ERROR_INVALID_NAME)
+    # when enhanced_refs scans non-path Lua strings (e.g. log strings containing ':').
+    # All other errors (permissions, I/O, ValueError) are re-raised unchanged.
+    orig_resolve_path_to_uuid = LazyMetaCache._resolve_path_to_uuid
+
+    def patched_resolve_path_to_uuid(self, path: str, source_path: str):
+        try:
+            return orig_resolve_path_to_uuid(self, path, source_path)
+        except OSError as exc:
+            if not source_path or getattr(exc, 'winerror', None) != 123:
+                raise
+            result = orig_resolve_path_to_uuid(self, path, '')
+            self._path_resolve_cache[f'{source_path}:{path}'] = result
+            return result
+
+    LazyMetaCache._resolve_path_to_uuid = patched_resolve_path_to_uuid
 
     sys.argv = [os.path.join(script_dir, 'project_builder.py'), *forward_argv]
     exit_code = 0

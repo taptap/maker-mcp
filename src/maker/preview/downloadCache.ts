@@ -62,9 +62,64 @@ function initializeCacheRoot(root: string, windowsOwner?: string): void {
   }
 }
 
+function isRecoverableTempDirError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+function probeExistingTempDirectory(candidate: string | undefined): {
+  directory?: string;
+  error?: unknown;
+} {
+  if (!candidate || !path.isAbsolute(candidate)) return {};
+  try {
+    const resolved = fs.realpathSync(candidate);
+    return fs.statSync(resolved).isDirectory() ? { directory: resolved } : {};
+  } catch (error) {
+    return isRecoverableTempDirError(error) ? {} : { error };
+  }
+}
+
+export function resolveWindowsDownloadCacheTempDir(
+  options: {
+    tmpDir?: string;
+    localAppData?: string;
+    homeDir?: string;
+  } = {}
+): string {
+  const primary = options.tmpDir ?? os.tmpdir();
+  let primaryError: unknown;
+  try {
+    const resolved = fs.realpathSync(primary);
+    if (fs.statSync(resolved).isDirectory()) return resolved;
+    primaryError = Object.assign(new Error(`ENOTDIR: not a directory, stat '${primary}'`), {
+      code: 'ENOTDIR',
+    });
+  } catch (error) {
+    if (!isRecoverableTempDirError(error)) throw error;
+    primaryError = error;
+  }
+
+  const localAppData = options.localAppData ?? process.env.LOCALAPPDATA;
+  const homeDir = options.homeDir ?? os.homedir();
+  const candidates = [
+    localAppData && path.isAbsolute(localAppData) ? path.join(localAppData, 'Temp') : undefined,
+    homeDir && path.isAbsolute(homeDir)
+      ? path.join(homeDir, 'AppData', 'Local', 'Temp')
+      : undefined,
+  ];
+  let fallbackError: unknown;
+  for (const candidate of candidates) {
+    const probed = probeExistingTempDirectory(candidate);
+    if (probed.directory) return probed.directory;
+    if (probed.error && !fallbackError) fallbackError = probed.error;
+  }
+  throw fallbackError ?? primaryError;
+}
+
 function windowsCacheRoot(key: string): string {
   return path.join(
-    fs.realpathSync(os.tmpdir()),
+    resolveWindowsDownloadCacheTempDir(),
     'maker-cache-' + createHash('sha256').update(key).digest('hex').slice(0, 16)
   );
 }
