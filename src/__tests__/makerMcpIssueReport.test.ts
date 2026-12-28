@@ -1091,6 +1091,25 @@ describe('Maker MCP issue report', () => {
     expect(posixIssue.body).toContain('~/f.txt');
     expect(posixIssue.body).toContain('~\\\\g.txt');
     expect(posixIssue.body).toContain('/Users/alice2/h.txt');
+
+    // 4. Sentence-ending Chinese/English periods redact home dir in title & body while preserving .other suffixes.
+    const punctuationIssue = buildMakerMcpIssue({
+      context: {
+        summary:
+          '用户目录为C:\\Users\\VeryLongUsername。Cannot use C:\\Users\\VeryLongUsername. Keep C:\\Users\\VeryLongUsername.other\\f',
+        error_message: 'See C:\\Users\\VeryLongUsername. Also C:\\Users\\VERYLO~1。',
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: 'C:\\Users\\VeryLongUsername',
+      environment: {
+        TEMP: shortTemp,
+      },
+    });
+    expect(punctuationIssue.title).toContain('用户目录为~。Cannot use ~.');
+    expect(punctuationIssue.title).toContain('Keep C:\\Users\\VeryLongUsername.other\\f');
+    expect(punctuationIssue.body).toContain('用户目录为~。Cannot use ~.');
+    expect(punctuationIssue.body).toContain('See ~. Also ~。');
+    expect(punctuationIssue.body).toContain('C:\\\\Users\\\\VeryLongUsername.other\\\\f');
   });
 
   test('turns missing GitHub CLI, auth, and network failures into manual fallback', () => {

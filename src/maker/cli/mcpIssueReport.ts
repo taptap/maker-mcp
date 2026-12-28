@@ -923,7 +923,8 @@ function collectWindowsHomePathAliases(
   return [...aliases];
 }
 
-const HOME_PATH_TRAILING_BOUNDARY = '(?=$|[\\\\/"\'\\s,;:)\\]}<>`])';
+const HOME_PATH_TRAILING_BOUNDARY =
+  '(?=$|[\\\\/"\'\\s,;:)\\]}<>`。，、；：？！（）【】《》「」『』“”‘’]|\\.(?=$|[\\s"\',;:)\\]}<>`。，、；：？！（）【】《》「」『』“”‘’]))';
 const PATH_SEP_PATTERN = '(?:\\\\+|/)';
 
 function homePathPattern(candidate: string): RegExp | undefined {
