@@ -44,6 +44,7 @@ describe('Maker cloud workspace push repair', () => {
     gitBase: process.env.TAPTAP_MAKER_GIT_BASE,
     apiBase: process.env.TAPTAP_MAKER_API_BASE,
     pat: process.env.PAT,
+    makerPat: process.env.MAKER_PAT,
     fetch: global.fetch,
   };
   let root: string;
@@ -51,6 +52,8 @@ describe('Maker cloud workspace push repair', () => {
   let local: string;
   let cloudMode: CloudMode;
   let cloudCalls: string[];
+  let expectedAuthPat: string;
+  let cloudAuthHeaders: string[];
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'maker-cloud-repair-'));
@@ -75,8 +78,11 @@ describe('Maker cloud workspace push repair', () => {
     process.env.TAPTAP_MAKER_GIT_BASE = gitBase;
     process.env.TAPTAP_MAKER_API_BASE = 'https://maker.example.test/api/v1';
     process.env.PAT = 'tmpct_test_pat';
+    delete process.env.MAKER_PAT;
     cloudMode = 'normal';
     cloudCalls = [];
+    expectedAuthPat = 'tmpct_test_pat';
+    cloudAuthHeaders = [];
     global.fetch = jest.fn(cloudFetch) as unknown as typeof fetch;
   });
 
@@ -86,6 +92,7 @@ describe('Maker cloud workspace push repair', () => {
       ['TAPTAP_MAKER_GIT_BASE', saved.gitBase],
       ['TAPTAP_MAKER_API_BASE', saved.apiBase],
       ['PAT', saved.pat],
+      ['MAKER_PAT', saved.makerPat],
     ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -101,7 +108,9 @@ describe('Maker cloud workspace push repair', () => {
   async function cloudFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const url = new URL(String(input));
     expect(url.pathname.startsWith('/api/v1/apps/app-1/git/')).toBe(true);
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tmpct_test_pat');
+    const authorization = (init?.headers as Record<string, string>).Authorization;
+    cloudAuthHeaders.push(authorization);
+    expect(authorization).toBe(`Bearer ${expectedAuthPat}`);
     const action = url.pathname.split('/').pop()!;
     cloudCalls.push(action);
     const json = (status: number, body: unknown) =>
@@ -361,16 +370,17 @@ describe('Maker cloud workspace push repair', () => {
     expect(fs.existsSync(path.join(local, '.git', 'MERGE_HEAD'))).toBe(false);
   });
 
-  test('forwards explicit options.pat to cloud repair when env PAT and cached pat.json are absent', async () => {
-    delete process.env.PAT;
+  test('forwards explicit options.pat to cloud repair ahead of a different env PAT', async () => {
+    process.env.PAT = 'tmpct_env_pat';
     delete process.env.MAKER_PAT;
+    expectedAuthPat = 'tmpct_explicit_pat';
     fs.rmSync(process.env.TAPTAP_MAKER_HOME!, { recursive: true, force: true });
     fs.writeFileSync(path.join(server, 'scripts', 'main.lua'), '-- base\n-- cloud edit\n');
     fs.writeFileSync(path.join(local, 'local.lua'), '-- local\n');
 
     const result = await pushMakerProject({
       cwd: local,
-      pat: 'tmpct_test_pat',
+      pat: 'tmpct_explicit_pat',
       message: 'feat: push with explicit pat',
     });
 
@@ -381,6 +391,7 @@ describe('Maker cloud workspace push repair', () => {
       cloudRepair: { status: 'repaired' },
     });
     expect(cloudCalls).toEqual(['status', 'commit']);
+    expect(cloudAuthHeaders).toEqual(['Bearer tmpct_explicit_pat', 'Bearer tmpct_explicit_pat']);
   });
 
   test('sync fast-forwards or merges the remote main', async () => {
