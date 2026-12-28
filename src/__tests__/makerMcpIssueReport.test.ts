@@ -1092,12 +1092,13 @@ describe('Maker MCP issue report', () => {
     expect(posixIssue.body).toContain('~\\\\g.txt');
     expect(posixIssue.body).toContain('/Users/alice2/h.txt');
 
-    // 4. Sentence-ending Chinese/English periods redact home dir in title & body while preserving .other suffixes.
+    // 4. Sentence-ending Chinese/English punctuation redacts home dir in title & body while preserving .other suffixes.
     const punctuationIssue = buildMakerMcpIssue({
       context: {
         summary:
-          '用户目录为C:\\Users\\VeryLongUsername。Cannot use C:\\Users\\VeryLongUsername. Keep C:\\Users\\VeryLongUsername.other\\f',
-        error_message: 'See C:\\Users\\VeryLongUsername. Also C:\\Users\\VERYLO~1。',
+          '用户目录为C:\\Users\\VeryLongUsername。Cannot use C:\\Users\\VeryLongUsername. Access C:\\Users\\VeryLongUsername? Check C:\\Users\\VeryLongUsername! Keep C:\\Users\\VeryLongUsername.other\\f',
+        error_message:
+          'See C:\\Users\\VeryLongUsername. Why C:\\Users\\VeryLongUsername? Fix C:\\Users\\VERYLO~1! Also C:\\Users\\VERYLO~1。',
       },
       diagnostics: baseDiagnostics,
       homeDir: 'C:\\Users\\VeryLongUsername',
@@ -1105,10 +1106,10 @@ describe('Maker MCP issue report', () => {
         TEMP: shortTemp,
       },
     });
-    expect(punctuationIssue.title).toContain('用户目录为~。Cannot use ~.');
+    expect(punctuationIssue.title).toContain('用户目录为~。Cannot use ~. Access ~? Check ~!');
     expect(punctuationIssue.title).toContain('Keep C:\\Users\\VeryLongUsername.other\\f');
-    expect(punctuationIssue.body).toContain('用户目录为~。Cannot use ~.');
-    expect(punctuationIssue.body).toContain('See ~. Also ~。');
+    expect(punctuationIssue.body).toContain('用户目录为~。Cannot use ~. Access ~? Check ~!');
+    expect(punctuationIssue.body).toContain('See ~. Why ~? Fix ~! Also ~。');
     expect(punctuationIssue.body).toContain('C:\\\\Users\\\\VeryLongUsername.other\\\\f');
   });
 
