@@ -980,6 +980,54 @@ describe('Maker MCP issue report', () => {
     }
   });
 
+  test('redacts Windows 8.3 short home paths from TEMP/TMP/USERPROFILE in issue reports', () => {
+    const issue = buildMakerMcpIssue({
+      context: {
+        summary:
+          "win32 preview.start 失败：ENOENT: lstat 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp\\maker-cache-abc\\.maker-preview-owner.json'",
+        error_message:
+          'Failed at c:/users/verylo~1/AppData/Local/Temp/dsh-win-bash-1 and C:\\Users\\C34A~1\\AppData\\Local\\Temp\\x',
+        error_data: {
+          shared_temp: 'D:\\SharedTemp\\maker-cache-xyz',
+          other_user: 'C:\\Users\\OTHER~1\\Documents\\file.txt',
+        },
+      },
+      diagnostics: {
+        occurred_at: '2026-12-28T00:00:00.000Z',
+        os_arch: 'win32 x64',
+        node_version: 'v22.23.2',
+        maker_package_version: '0.0.48',
+        process_cwd: 'C:\\Users\\VeryLongUsername\\project',
+        target_dir: 'C:\\Users\\VeryLongUsername\\project',
+        project_context: { status: 'not_bound', source: 'none' },
+        client_config: { status: 'not_checked', reason: 'active_client_not_provided' },
+        mcp_verify: { status: 'not_applicable' },
+        network_proxy: {
+          http_proxy_configured: false,
+          https_proxy_configured: false,
+          no_proxy_configured: false,
+        },
+      },
+      homeDir: 'C:\\Users\\VeryLongUsername',
+      environment: {
+        TEMP: 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp',
+        TMP: 'C:\\Users\\C34A~1\\AppData\\Local\\Temp',
+      },
+    });
+
+    expect(issue.title).not.toContain('VERYLO~1');
+    expect(issue.body).not.toContain('VERYLO~1');
+    expect(issue.body).not.toContain('verylo~1');
+    expect(issue.body).not.toContain('C34A~1');
+    expect(issue.body).not.toContain('VeryLongUsername');
+    expect(issue.body).toContain(
+      '~\\\\AppData\\\\Local\\\\Temp\\\\maker-cache-abc\\\\.maker-preview-owner.json'
+    );
+    expect(issue.body).toContain('~/AppData/Local/Temp/dsh-win-bash-1');
+    expect(issue.body).toContain('D:\\\\SharedTemp\\\\maker-cache-xyz');
+    expect(issue.body).toContain('C:\\\\Users\\\\OTHER~1\\\\Documents\\\\file.txt');
+  });
+
   test('turns missing GitHub CLI, auth, and network failures into manual fallback', () => {
     const issue = { title: '[Maker MCP] timeout', body: 'sanitized body' };
     const missing = submitMakerMcpIssue(issue, {

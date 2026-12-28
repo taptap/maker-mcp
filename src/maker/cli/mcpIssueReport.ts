@@ -269,14 +269,21 @@ export function buildMakerMcpIssue(options: {
   context: MakerMcpReportContext;
   diagnostics: MakerMcpIssueDiagnostics;
   homeDir: string;
+  environment?: NodeJS.ProcessEnv;
 }): MakerMcpIssue {
-  const context = sanitizePublicValue(options.context, options.homeDir) as MakerMcpReportContext;
+  const homeAliases = collectWindowsHomePathAliases(options.homeDir, options.environment);
+  const context = sanitizePublicValue(
+    options.context,
+    options.homeDir,
+    homeAliases
+  ) as MakerMcpReportContext;
   const diagnostics = sanitizePublicValue(
     options.diagnostics,
-    options.homeDir
+    options.homeDir,
+    homeAliases
   ) as MakerMcpIssueDiagnostics;
   const summary =
-    stripControlCharacters(sanitizePublicText(context.summary, options.homeDir))
+    stripControlCharacters(sanitizePublicText(context.summary, options.homeDir, homeAliases))
       .replace(/\s+/gu, ' ')
       .trim() || 'Maker MCP problem report';
   const category =
@@ -866,21 +873,92 @@ async function collectMcpVerifyEvidence(makerVersion: string): Promise<Record<st
   }
 }
 
-function sanitizePublicValue(value: unknown, homeDir: string): unknown {
-  return normalizeHomePaths(sanitizeDiagnosticValue(value), homeDir, new WeakSet<object>());
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
+const WINDOWS_SHORT_NAME_SEGMENT = /~[0-9]+$/u;
+
+function splitWindowsPathSegments(value: string): string[] | undefined {
+  const trimmed = value.replace(/[\\/]+$/u, '');
+  if (!WINDOWS_DRIVE_PATH.test(trimmed)) return undefined;
+  return trimmed.split(/[\\/]+/u).filter(Boolean);
 }
 
-function sanitizePublicText(value: string, homeDir: string): string {
-  const sanitized = sanitizeDiagnosticValue(value);
-  return replaceHomePath(
-    redactReportText(typeof sanitized === 'string' ? sanitized : String(sanitized)),
-    homeDir
+function collectWindowsHomePathAliases(
+  homeDir: string,
+  environment: NodeJS.ProcessEnv = process.env
+): string[] {
+  const homeSegments = splitWindowsPathSegments(homeDir);
+  if (!homeSegments || homeSegments.length < 2) return [];
+  const normalizedHome = homeSegments.join('\\');
+  const homeParent = homeSegments.slice(0, -1).join('\\').toLowerCase();
+  const aliases = new Set<string>();
+  const candidates: Array<{ raw: string | undefined; requireKnownSubdir: boolean }> = [
+    { raw: environment.USERPROFILE, requireKnownSubdir: false },
+    { raw: environment.LOCALAPPDATA, requireKnownSubdir: true },
+    { raw: environment.APPDATA, requireKnownSubdir: true },
+    { raw: environment.TEMP, requireKnownSubdir: true },
+    { raw: environment.TMP, requireKnownSubdir: true },
+  ];
+  if (environment === process.env) {
+    candidates.push({ raw: os.tmpdir(), requireKnownSubdir: true });
+  }
+  for (const { raw, requireKnownSubdir } of candidates) {
+    if (!raw) continue;
+    const segments = splitWindowsPathSegments(raw);
+    if (!segments || segments.length < homeSegments.length) continue;
+    const prefixSegments = segments.slice(0, homeSegments.length);
+    if (!prefixSegments.some((segment) => WINDOWS_SHORT_NAME_SEGMENT.test(segment))) continue;
+    const prefix = prefixSegments.join('\\');
+    if (prefix.toLowerCase() === normalizedHome.toLowerCase()) continue;
+
+    let verified = false;
+    try {
+      const resolved = fs.realpathSync.native(prefix).replace(/[\\/]+$/u, '');
+      verified = resolved.toLowerCase() === normalizedHome.toLowerCase();
+    } catch {
+      const candidateParent = prefixSegments.slice(0, -1).join('\\').toLowerCase();
+      const nextSegment = segments[homeSegments.length]?.toLowerCase();
+      verified =
+        candidateParent === homeParent && (!requireKnownSubdir || nextSegment === 'appdata');
+    }
+    if (verified) aliases.add(prefix);
+  }
+  return [...aliases];
+}
+
+function sanitizePublicValue(
+  value: unknown,
+  homeDir: string,
+  homeAliases: readonly string[] = []
+): unknown {
+  return normalizeHomePaths(
+    sanitizeDiagnosticValue(value),
+    homeDir,
+    homeAliases,
+    new WeakSet<object>()
   );
 }
 
-function normalizeHomePaths(value: unknown, homeDir: string, visited: WeakSet<object>): unknown {
+function sanitizePublicText(
+  value: string,
+  homeDir: string,
+  homeAliases: readonly string[] = []
+): string {
+  const sanitized = sanitizeDiagnosticValue(value);
+  return replaceHomePath(
+    redactReportText(typeof sanitized === 'string' ? sanitized : String(sanitized)),
+    homeDir,
+    homeAliases
+  );
+}
+
+function normalizeHomePaths(
+  value: unknown,
+  homeDir: string,
+  homeAliases: readonly string[],
+  visited: WeakSet<object>
+): unknown {
   if (typeof value === 'string') {
-    return replaceHomePath(redactReportText(value), homeDir);
+    return replaceHomePath(redactReportText(value), homeDir, homeAliases);
   }
   if (!value || typeof value !== 'object') {
     return value;
@@ -891,31 +969,38 @@ function normalizeHomePaths(value: unknown, homeDir: string, visited: WeakSet<ob
   visited.add(value);
 
   const result = Array.isArray(value)
-    ? value.map((item) => normalizeHomePaths(item, homeDir, visited))
+    ? value.map((item) => normalizeHomePaths(item, homeDir, homeAliases, visited))
     : Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
-          normalizeHomePaths(item, homeDir, visited),
+          normalizeHomePaths(item, homeDir, homeAliases, visited),
         ])
       );
   visited.delete(value);
   return result;
 }
 
-function replaceHomePath(value: string, homeDir: string): string {
-  const trimmedHome = homeDir.replace(/[\\/]+$/u, '');
-  if (!trimmedHome) {
+function replaceHomePath(
+  value: string,
+  homeDir: string,
+  homeAliases: readonly string[] = []
+): string {
+  const variants = new Set<string>();
+  for (const candidate of [homeDir, ...homeAliases]) {
+    const trimmed = candidate.replace(/[\\/]+$/u, '');
+    if (!trimmed) continue;
+    variants.add(trimmed);
+    variants.add(trimmed.replaceAll('\\', '/'));
+    variants.add(trimmed.replaceAll('/', '\\'));
+  }
+  if (variants.size === 0) {
     return value;
   }
 
-  const variants = new Set([
-    trimmedHome,
-    trimmedHome.replaceAll('\\', '/'),
-    trimmedHome.replaceAll('/', '\\'),
-  ]);
   let result = value;
-  for (const variant of variants) {
-    const flags = /^[A-Za-z]:[\\/]/u.test(variant) ? 'giu' : 'gu';
+  const sortedVariants = [...variants].sort((left, right) => right.length - left.length);
+  for (const variant of sortedVariants) {
+    const flags = WINDOWS_DRIVE_PATH.test(variant) ? 'giu' : 'gu';
     result = result.replace(new RegExp(escapeRegExp(variant), flags), '~');
   }
   return result;

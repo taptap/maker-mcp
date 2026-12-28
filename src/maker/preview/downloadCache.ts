@@ -62,9 +62,59 @@ function initializeCacheRoot(root: string, windowsOwner?: string): void {
   }
 }
 
+function isRecoverableTempDirError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+function tryExistingTempDirectory(candidate: string | undefined): string | undefined {
+  if (!candidate) return undefined;
+  try {
+    const resolved = fs.realpathSync(candidate);
+    return fs.statSync(resolved).isDirectory() ? resolved : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolveWindowsDownloadCacheTempDir(
+  options: {
+    tmpDir?: string;
+    localAppData?: string;
+    homeDir?: string;
+  } = {}
+): string {
+  const primary = options.tmpDir ?? os.tmpdir();
+  let primaryError: unknown;
+  try {
+    const resolved = fs.realpathSync(primary);
+    if (fs.statSync(resolved).isDirectory()) return resolved;
+    primaryError = Object.assign(new Error(`ENOTDIR: not a directory, stat '${primary}'`), {
+      code: 'ENOTDIR',
+    });
+  } catch (error) {
+    if (!isRecoverableTempDirError(error)) throw error;
+    primaryError = error;
+  }
+
+  const parent = path.dirname(primary);
+  const localAppData = options.localAppData ?? process.env.LOCALAPPDATA;
+  const homeDir = options.homeDir ?? os.homedir();
+  const candidates = [
+    localAppData ? path.join(localAppData, 'Temp') : undefined,
+    homeDir ? path.join(homeDir, 'AppData', 'Local', 'Temp') : undefined,
+    parent && parent !== primary && parent !== path.parse(parent).root ? parent : undefined,
+  ];
+  for (const candidate of candidates) {
+    const resolved = tryExistingTempDirectory(candidate);
+    if (resolved) return resolved;
+  }
+  throw primaryError;
+}
+
 function windowsCacheRoot(key: string): string {
   return path.join(
-    fs.realpathSync(os.tmpdir()),
+    resolveWindowsDownloadCacheTempDir(),
     'maker-cache-' + createHash('sha256').update(key).digest('hex').slice(0, 16)
   );
 }

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { getMakerHome } from '../storage.js';
 import { MakerProjectRegistry } from '../projectRegistry.js';
 import { previewDirectory } from './protocol.js';
@@ -9,6 +8,7 @@ import { previewStatus } from './session.js';
 import { trimValidationHistory, requireNoActiveValidationRuntime } from './validationHistory.js';
 import { ownedPreviewWorkspace, previewWorkspace, requirePlainTree } from './workspace.js';
 import { UNVERIFIED_CLEANUP_MARKER } from './cache.js';
+import { resolveWindowsDownloadCacheTempDir } from './downloadCache.js';
 
 const HASH = /^[a-f0-9]{64}$/;
 const CATEGORIES = new Set([
@@ -192,13 +192,21 @@ async function cacheInventory(project: string, signal?: AbortSignal) {
     unattributed += await sizeOf(path.join(root, entry.name), signal, warnings);
   }
   let temporary = 0;
-  if (process.platform === 'win32')
-    for (const entry of await directoryEntries(os.tmpdir())) {
-      if (!entry.isDirectory() || !/^maker-cache-[a-f0-9]{16}$/.test(entry.name)) continue;
-      const directory = path.join(os.tmpdir(), entry.name);
-      if (!smallJson(path.join(directory, '.maker-preview-owner.json'))?.storage) continue;
-      temporary += await sizeOf(directory, signal, warnings);
+  if (process.platform === 'win32') {
+    let tempDir: string | undefined;
+    try {
+      tempDir = resolveWindowsDownloadCacheTempDir();
+    } catch {
+      tempDir = undefined;
     }
+    if (tempDir)
+      for (const entry of await directoryEntries(tempDir)) {
+        if (!entry.isDirectory() || !/^maker-cache-[a-f0-9]{16}$/.test(entry.name)) continue;
+        const directory = path.join(tempDir, entry.name);
+        if (!smallJson(path.join(directory, '.maker-preview-owner.json'))?.storage) continue;
+        temporary += await sizeOf(directory, signal, warnings);
+      }
+  }
   return { root, entries, warnings, unattributed, temporary };
 }
 
