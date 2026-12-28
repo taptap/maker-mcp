@@ -924,19 +924,23 @@ function collectWindowsHomePathAliases(
 }
 
 const HOME_PATH_TRAILING_BOUNDARY = '(?=$|[\\\\/"\'\\s,;:)\\]}<>`])';
+const PATH_SEP_PATTERN = '(?:\\\\+|/)';
 
 function homePathPattern(candidate: string): RegExp | undefined {
   const trimmed = candidate.replace(/[\\/]+$/u, '');
   if (!trimmed) return undefined;
+  const segments = trimmed.split(/[\\/]+/u).filter(Boolean);
+  if (segments.length === 0) return undefined;
+  const joined = segments.map(escapeRegExp).join(PATH_SEP_PATTERN);
   if (WINDOWS_DRIVE_PATH.test(trimmed)) {
-    const segments = trimmed.split(/[\\/]+/u).filter(Boolean);
-    if (segments.length === 0) return undefined;
-    return new RegExp(
-      segments.map(escapeRegExp).join('(?:\\\\+|/)') + HOME_PATH_TRAILING_BOUNDARY,
-      'giu'
-    );
+    return new RegExp(joined + HOME_PATH_TRAILING_BOUNDARY, 'giu');
   }
-  return new RegExp(escapeRegExp(trimmed) + HOME_PATH_TRAILING_BOUNDARY, 'gu');
+  const prefix = /^(?:\\\\|\/\/)/u.test(trimmed)
+    ? '(?:\\\\{2,}|//)'
+    : /^[\\/]/u.test(trimmed)
+      ? PATH_SEP_PATTERN
+      : '';
+  return new RegExp(prefix + joined + HOME_PATH_TRAILING_BOUNDARY, 'gu');
 }
 
 function buildHomePathPatterns(

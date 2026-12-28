@@ -67,13 +67,16 @@ function isRecoverableTempDirError(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-function tryExistingTempDirectory(candidate: string | undefined): string | undefined {
-  if (!candidate || !path.isAbsolute(candidate)) return undefined;
+function probeExistingTempDirectory(candidate: string | undefined): {
+  directory?: string;
+  error?: unknown;
+} {
+  if (!candidate || !path.isAbsolute(candidate)) return {};
   try {
     const resolved = fs.realpathSync(candidate);
-    return fs.statSync(resolved).isDirectory() ? resolved : undefined;
-  } catch {
-    return undefined;
+    return fs.statSync(resolved).isDirectory() ? { directory: resolved } : {};
+  } catch (error) {
+    return isRecoverableTempDirError(error) ? {} : { error };
   }
 }
 
@@ -105,11 +108,13 @@ export function resolveWindowsDownloadCacheTempDir(
       ? path.join(homeDir, 'AppData', 'Local', 'Temp')
       : undefined,
   ];
+  let fallbackError: unknown;
   for (const candidate of candidates) {
-    const resolved = tryExistingTempDirectory(candidate);
-    if (resolved) return resolved;
+    const probed = probeExistingTempDirectory(candidate);
+    if (probed.directory) return probed.directory;
+    if (probed.error && !fallbackError) fallbackError = probed.error;
   }
-  throw primaryError;
+  throw fallbackError ?? primaryError;
 }
 
 function windowsCacheRoot(key: string): string {

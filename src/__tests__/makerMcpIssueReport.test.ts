@@ -1065,6 +1065,32 @@ describe('Maker MCP issue report', () => {
     } finally {
       realpathSpy.mockRestore();
     }
+
+    // 3. Non-drive home paths (UNC and POSIX) preserve cross-separator redaction and boundary checks.
+    const uncIssue = buildMakerMcpIssue({
+      context: {
+        summary:
+          'UNC //server/profiles/TestUser/f.txt and \\\\server\\profiles\\TestUser\\g.txt and //server/profiles/TestUser2/h.txt',
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: '\\\\server\\profiles\\TestUser',
+      environment: {},
+    });
+    expect(uncIssue.body).toContain('~/f.txt');
+    expect(uncIssue.body).toContain('~\\\\g.txt');
+    expect(uncIssue.body).toContain('//server/profiles/TestUser2/h.txt');
+
+    const posixIssue = buildMakerMcpIssue({
+      context: {
+        summary: 'POSIX /Users/alice/f.txt and \\Users\\alice\\g.txt and /Users/alice2/h.txt',
+      },
+      diagnostics: baseDiagnostics,
+      homeDir: '/Users/alice',
+      environment: {},
+    });
+    expect(posixIssue.body).toContain('~/f.txt');
+    expect(posixIssue.body).toContain('~\\\\g.txt');
+    expect(posixIssue.body).toContain('/Users/alice2/h.txt');
   });
 
   test('turns missing GitHub CLI, auth, and network failures into manual fallback', () => {

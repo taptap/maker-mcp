@@ -218,6 +218,29 @@ test('falls back from a deleted or non-dir TEMP to trusted absolute Windows Temp
       homeDir: path.join(directory, 'no-such-home'),
     })
   ).toBe(fs.realpathSync(localAppDataTemp));
+
+  // If primary TEMP is ENOENT and a fallback throws EACCES with no usable candidate, surface EACCES.
+  const realpathOrig = fs.realpathSync;
+  const realpathSpy = jest.spyOn(fs, 'realpathSync').mockImplementation(((
+    target: fs.PathLike,
+    options?: any
+  ) => {
+    if (String(target) === localAppDataTemp) {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    }
+    return realpathOrig(target, options);
+  }) as typeof fs.realpathSync);
+  try {
+    expect(() =>
+      resolveWindowsDownloadCacheTempDir({
+        tmpDir: deletedEphemeral,
+        localAppData: fakeLocalAppData,
+        homeDir: path.join(directory, 'no-such-home'),
+      })
+    ).toThrow(/EACCES/);
+  } finally {
+    realpathSpy.mockRestore();
+  }
 });
 
 test('openPreviewDownloadCache recovers when os.tmpdir() points to a deleted ephemeral directory', () => {
