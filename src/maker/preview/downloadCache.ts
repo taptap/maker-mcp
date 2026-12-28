@@ -68,7 +68,7 @@ function isRecoverableTempDirError(error: unknown): boolean {
 }
 
 function tryExistingTempDirectory(candidate: string | undefined): string | undefined {
-  if (!candidate) return undefined;
+  if (!candidate || !path.isAbsolute(candidate)) return undefined;
   try {
     const resolved = fs.realpathSync(candidate);
     return fs.statSync(resolved).isDirectory() ? resolved : undefined;
@@ -97,13 +97,13 @@ export function resolveWindowsDownloadCacheTempDir(
     primaryError = error;
   }
 
-  const parent = path.dirname(primary);
   const localAppData = options.localAppData ?? process.env.LOCALAPPDATA;
   const homeDir = options.homeDir ?? os.homedir();
   const candidates = [
-    localAppData ? path.join(localAppData, 'Temp') : undefined,
-    homeDir ? path.join(homeDir, 'AppData', 'Local', 'Temp') : undefined,
-    parent && parent !== primary && parent !== path.parse(parent).root ? parent : undefined,
+    localAppData && path.isAbsolute(localAppData) ? path.join(localAppData, 'Temp') : undefined,
+    homeDir && path.isAbsolute(homeDir)
+      ? path.join(homeDir, 'AppData', 'Local', 'Temp')
+      : undefined,
   ];
   for (const candidate of candidates) {
     const resolved = tryExistingTempDirectory(candidate);

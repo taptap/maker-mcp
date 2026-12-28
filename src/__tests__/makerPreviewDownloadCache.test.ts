@@ -166,10 +166,13 @@ test.each([
   expect(() => open(url)).toThrow(/protected loopback project URL/);
 });
 
-test('falls back from a deleted ephemeral TEMP directory to LOCALAPPDATA/Temp or parent directory', () => {
+test('falls back from a deleted or non-dir TEMP to trusted absolute Windows Temp directories only', () => {
   const fakeLocalAppData = path.join(directory, 'local-app-data');
   const localAppDataTemp = path.join(fakeLocalAppData, 'Temp');
   fs.mkdirSync(localAppDataTemp, { recursive: true });
+  const fakeHome = path.join(directory, 'home');
+  const homeAppDataTemp = path.join(fakeHome, 'AppData', 'Local', 'Temp');
+  fs.mkdirSync(homeAppDataTemp, { recursive: true });
   const deletedEphemeral = path.join(directory, 'dsh-win-bash-7884-deleted');
 
   expect(
@@ -180,14 +183,30 @@ test('falls back from a deleted ephemeral TEMP directory to LOCALAPPDATA/Temp or
     })
   ).toBe(fs.realpathSync(localAppDataTemp));
 
-  // Without LOCALAPPDATA/Temp, fall back to the existing parent of the deleted ephemeral TEMP dir.
+  // Falls back to homeDir/AppData/Local/Temp when LOCALAPPDATA/Temp is missing.
   expect(
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: deletedEphemeral,
+      localAppData: path.join(directory, 'missing-local-app-data'),
+      homeDir: fakeHome,
+    })
+  ).toBe(fs.realpathSync(homeAppDataTemp));
+
+  // Never falls back to an arbitrary parent directory (such as a project dir or cwd).
+  expect(() =>
     resolveWindowsDownloadCacheTempDir({
       tmpDir: deletedEphemeral,
       localAppData: path.join(directory, 'missing-local-app-data'),
       homeDir: path.join(directory, 'no-such-home'),
     })
-  ).toBe(directory);
+  ).toThrow(/ENOENT/);
+  expect(() =>
+    resolveWindowsDownloadCacheTempDir({
+      tmpDir: 'missing-relative-temp',
+      localAppData: 'relative-local-app-data',
+      homeDir: 'relative-home',
+    })
+  ).toThrow(/ENOENT/);
 
   // If TEMP points to a file instead of a directory, fall back cleanly as well.
   const fileAsTemp = path.join(directory, 'not-a-dir');

@@ -271,19 +271,14 @@ export function buildMakerMcpIssue(options: {
   homeDir: string;
   environment?: NodeJS.ProcessEnv;
 }): MakerMcpIssue {
-  const homeAliases = collectWindowsHomePathAliases(options.homeDir, options.environment);
-  const context = sanitizePublicValue(
-    options.context,
-    options.homeDir,
-    homeAliases
-  ) as MakerMcpReportContext;
+  const homePatterns = buildHomePathPatterns(options.homeDir, options.environment);
+  const context = sanitizePublicValue(options.context, homePatterns) as MakerMcpReportContext;
   const diagnostics = sanitizePublicValue(
     options.diagnostics,
-    options.homeDir,
-    homeAliases
+    homePatterns
   ) as MakerMcpIssueDiagnostics;
   const summary =
-    stripControlCharacters(sanitizePublicText(context.summary, options.homeDir, homeAliases))
+    stripControlCharacters(sanitizePublicText(context.summary, homePatterns))
       .replace(/\s+/gu, ' ')
       .trim() || 'Maker MCP problem report';
   const category =
@@ -915,6 +910,9 @@ function collectWindowsHomePathAliases(
       const resolved = fs.realpathSync.native(prefix).replace(/[\\/]+$/u, '');
       verified = resolved.toLowerCase() === normalizedHome.toLowerCase();
     } catch {
+      // Privacy-conservative fallback when the short path cannot be resolved on disk:
+      // only accept candidates from this process's user profile env vars under the same
+      // parent directory (and under AppData for temp/appdata vars).
       const candidateParent = prefixSegments.slice(0, -1).join('\\').toLowerCase();
       const nextSegment = segments[homeSegments.length]?.toLowerCase();
       verified =
@@ -925,40 +923,64 @@ function collectWindowsHomePathAliases(
   return [...aliases];
 }
 
-function sanitizePublicValue(
-  value: unknown,
-  homeDir: string,
-  homeAliases: readonly string[] = []
-): unknown {
-  return normalizeHomePaths(
-    sanitizeDiagnosticValue(value),
-    homeDir,
-    homeAliases,
-    new WeakSet<object>()
-  );
+const HOME_PATH_TRAILING_BOUNDARY = '(?=$|[\\\\/"\'\\s,;:)\\]}<>`])';
+
+function homePathPattern(candidate: string): RegExp | undefined {
+  const trimmed = candidate.replace(/[\\/]+$/u, '');
+  if (!trimmed) return undefined;
+  if (WINDOWS_DRIVE_PATH.test(trimmed)) {
+    const segments = trimmed.split(/[\\/]+/u).filter(Boolean);
+    if (segments.length === 0) return undefined;
+    return new RegExp(
+      segments.map(escapeRegExp).join('(?:\\\\+|/)') + HOME_PATH_TRAILING_BOUNDARY,
+      'giu'
+    );
+  }
+  return new RegExp(escapeRegExp(trimmed) + HOME_PATH_TRAILING_BOUNDARY, 'gu');
 }
 
-function sanitizePublicText(
-  value: string,
+function buildHomePathPatterns(
   homeDir: string,
-  homeAliases: readonly string[] = []
-): string {
+  environment?: NodeJS.ProcessEnv
+): readonly RegExp[] {
+  const aliases = collectWindowsHomePathAliases(homeDir, environment);
+  const candidates = new Map<string, string>();
+  for (const candidate of [homeDir, ...aliases]) {
+    const trimmed = candidate.replace(/[\\/]+$/u, '');
+    if (!trimmed) continue;
+    const key = WINDOWS_DRIVE_PATH.test(trimmed)
+      ? trimmed.replace(/[\\/]+/gu, '\\').toLowerCase()
+      : trimmed;
+    if (!candidates.has(key)) candidates.set(key, trimmed);
+  }
+  const sorted = [...candidates.values()].sort((left, right) => right.length - left.length);
+  const patterns: RegExp[] = [];
+  for (const candidate of sorted) {
+    const pattern = homePathPattern(candidate);
+    if (pattern) patterns.push(pattern);
+  }
+  return patterns;
+}
+
+function sanitizePublicValue(value: unknown, homePatterns: readonly RegExp[]): unknown {
+  return normalizeHomePaths(sanitizeDiagnosticValue(value), homePatterns, new WeakSet<object>());
+}
+
+function sanitizePublicText(value: string, homePatterns: readonly RegExp[]): string {
   const sanitized = sanitizeDiagnosticValue(value);
   return replaceHomePath(
     redactReportText(typeof sanitized === 'string' ? sanitized : String(sanitized)),
-    homeDir,
-    homeAliases
+    homePatterns
   );
 }
 
 function normalizeHomePaths(
   value: unknown,
-  homeDir: string,
-  homeAliases: readonly string[],
+  homePatterns: readonly RegExp[],
   visited: WeakSet<object>
 ): unknown {
   if (typeof value === 'string') {
-    return replaceHomePath(redactReportText(value), homeDir, homeAliases);
+    return replaceHomePath(redactReportText(value), homePatterns);
   }
   if (!value || typeof value !== 'object') {
     return value;
@@ -969,51 +991,24 @@ function normalizeHomePaths(
   visited.add(value);
 
   const result = Array.isArray(value)
-    ? value.map((item) => normalizeHomePaths(item, homeDir, homeAliases, visited))
+    ? value.map((item) => normalizeHomePaths(item, homePatterns, visited))
     : Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
-          normalizeHomePaths(item, homeDir, homeAliases, visited),
+          normalizeHomePaths(item, homePatterns, visited),
         ])
       );
   visited.delete(value);
   return result;
 }
 
-function homePathPattern(candidate: string): RegExp | undefined {
-  const trimmed = candidate.replace(/[\\/]+$/u, '');
-  if (!trimmed) return undefined;
-  if (WINDOWS_DRIVE_PATH.test(trimmed)) {
-    const segments = trimmed.split(/[\\/]+/u).filter(Boolean);
-    if (segments.length === 0) return undefined;
-    return new RegExp(segments.map(escapeRegExp).join('(?:\\\\+|/)'), 'giu');
-  }
-  return new RegExp(escapeRegExp(trimmed), 'gu');
-}
-
-function replaceHomePath(
-  value: string,
-  homeDir: string,
-  homeAliases: readonly string[] = []
-): string {
-  const candidates = new Map<string, string>();
-  for (const candidate of [homeDir, ...homeAliases]) {
-    const trimmed = candidate.replace(/[\\/]+$/u, '');
-    if (!trimmed) continue;
-    const key = WINDOWS_DRIVE_PATH.test(trimmed)
-      ? trimmed.replace(/[\\/]+/gu, '\\').toLowerCase()
-      : trimmed;
-    if (!candidates.has(key)) candidates.set(key, trimmed);
-  }
-  if (candidates.size === 0) {
+function replaceHomePath(value: string, homePatterns: readonly RegExp[]): string {
+  if (homePatterns.length === 0) {
     return value;
   }
-
   let result = value;
-  const sorted = [...candidates.values()].sort((left, right) => right.length - left.length);
-  for (const candidate of sorted) {
-    const pattern = homePathPattern(candidate);
-    if (pattern) result = result.replace(pattern, '~');
+  for (const pattern of homePatterns) {
+    result = result.replace(pattern, '~');
   }
   return result;
 }
