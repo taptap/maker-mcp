@@ -226,6 +226,8 @@ export async function cloneMakerProject(
       `Local HEAD (${heads.localHead.slice(0, 7)}) differs from origin/${heads.branch || 'main'} (${heads.remoteHead.slice(0, 7)}).`
     );
   }
+  const lfsWarning = await inspectUnsmudgedLfsPointersWarning(target);
+  if (lfsWarning) warnings.push(lfsWarning);
   options.onProgress?.({
     progress: 100,
     total: 100,
@@ -527,8 +529,148 @@ function indentText(text: string): string {
     .join('\n');
 }
 
+const GIT_LFS_POINTER_MAX_BYTES = 512;
+const GIT_LFS_POINTER_RE =
+  /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:[0-9a-f]{64}\r?\nsize \d+\r?\n?$/;
+const GIT_ATTRIBUTES_LFS_RE = /(?:^|\s)filter=lfs(?:\s|$)/m;
+const MAX_LFS_WARNING_SAMPLE = 5;
+const LFS_INSPECT_CONCURRENCY = 8;
+
+async function hasAnyLfsGitattributes(target: string, attrFiles: string[]): Promise<boolean> {
+  for (const relPath of attrFiles) {
+    try {
+      const content = await fs.promises.readFile(path.join(target, relPath), 'utf8');
+      if (GIT_ATTRIBUTES_LFS_RE.test(content)) {
+        return true;
+      }
+    } catch {
+      // Ignore unreadable .gitattributes files.
+    }
+  }
+  return false;
+}
+
+async function filterLfsTrackedPaths(target: string, paths: string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  let raw = '';
+  try {
+    raw = await readGit(
+      ['-c', 'core.quotepath=false', 'check-attr', '--stdin', '-z', 'filter'],
+      target,
+      { input: `${paths.join('\0')}\0` }
+    );
+  } catch {
+    return [];
+  }
+
+  const confirmed: string[] = [];
+  const tokens = raw.split('\0');
+  for (let i = 0; i + 2 < tokens.length; i += 3) {
+    const relPath = tokens[i];
+    const attr = tokens[i + 1];
+    const value = tokens[i + 2];
+    if (relPath && attr === 'filter' && value === 'lfs') {
+      confirmed.push(relPath);
+    }
+  }
+  return confirmed;
+}
+
+async function isUnsmudgedLfsPointerFile(fullPath: string): Promise<boolean> {
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.lstat(fullPath);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile() || stat.size <= 0 || stat.size > GIT_LFS_POINTER_MAX_BYTES) {
+    return false;
+  }
+  try {
+    const text = await fs.promises.readFile(fullPath, 'utf8');
+    return GIT_LFS_POINTER_RE.test(text);
+  } catch {
+    return false;
+  }
+}
+
+async function collectUnsmudgedPointers(
+  target: string,
+  lfsPaths: string[],
+  limit: number
+): Promise<string[]> {
+  if (lfsPaths.length === 0 || limit <= 0) return [];
+  const flags = new Array<boolean>(lfsPaths.length).fill(false);
+  let cursor = 0;
+  let found = 0;
+
+  const worker = async (): Promise<void> => {
+    while (found < limit) {
+      const i = cursor;
+      if (i >= lfsPaths.length) return;
+      cursor += 1;
+      if (await isUnsmudgedLfsPointerFile(path.join(target, lfsPaths[i]))) {
+        flags[i] = true;
+        found += 1;
+      }
+    }
+  };
+
+  const workerCount = Math.min(LFS_INSPECT_CONCURRENCY, lfsPaths.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  const matched: string[] = [];
+  for (let i = 0; i < lfsPaths.length && matched.length < limit; i += 1) {
+    if (flags[i]) matched.push(lfsPaths[i]);
+  }
+  return matched;
+}
+
+async function inspectUnsmudgedLfsPointersWarning(target: string): Promise<string | null> {
+  let trackedRaw = '';
+  try {
+    trackedRaw = await readGit(['-c', 'core.quotepath=false', 'ls-files', '-z'], target);
+  } catch {
+    return null;
+  }
+
+  const attrFiles: string[] = [];
+  const trackedFiles: string[] = [];
+  for (const relPath of trackedRaw.split('\0')) {
+    if (!relPath) continue;
+    if (relPath === '.gitattributes' || relPath.endsWith('/.gitattributes')) {
+      attrFiles.push(relPath);
+    } else {
+      trackedFiles.push(relPath);
+    }
+  }
+
+  if (trackedFiles.length === 0 || attrFiles.length === 0) {
+    return null;
+  }
+  if (!(await hasAnyLfsGitattributes(target, attrFiles))) {
+    return null;
+  }
+
+  const lfsPaths = await filterLfsTrackedPaths(target, trackedFiles);
+  if (lfsPaths.length === 0) {
+    return null;
+  }
+
+  const pointerFiles = await collectUnsmudgedPointers(target, lfsPaths, MAX_LFS_WARNING_SAMPLE + 1);
+  if (pointerFiles.length === 0) {
+    return null;
+  }
+
+  const preview = pointerFiles.slice(0, MAX_LFS_WARNING_SAMPLE).join(', ');
+  const more = pointerFiles.length > MAX_LFS_WARNING_SAMPLE ? ' 等文件' : '';
+  return `检测到 ${preview}${more} 当前仍是 Git LFS 指针文本而非真实资源文件（通常是因为本机未安装或未启用 git-lfs）。请先安装 Git LFS，再在项目目录执行 \`git lfs install && git lfs pull\` 拉取完整二进制资源。`;
+}
+
 async function assertNoCheckoutFileConflicts(cwd: string, branch: string): Promise<void> {
-  const remoteTree = await readGit(['ls-tree', '-r', '--name-only', `origin/${branch}`], cwd);
+  const remoteTree = await readGit(
+    ['-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', `origin/${branch}`],
+    cwd
+  );
   const remoteFiles = new Set(
     remoteTree
       .split(/\r?\n/)

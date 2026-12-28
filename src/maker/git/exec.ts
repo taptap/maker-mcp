@@ -24,6 +24,8 @@ export interface GitExecOptions {
   env?: Record<string, string>;
   /** Fail when stdout or stderr exceeds this many bytes. Undefined means unlimited. */
   maxBuffer?: number;
+  /** Optional text written to stdin when invoking commands like `git check-attr --stdin`. */
+  input?: string;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
 }
@@ -87,10 +89,11 @@ export function runGit(
     let stdout = '';
     let stderr = '';
     let failure: { message: string; code?: string } | undefined;
+    const hasInput = options.input !== undefined;
     const child = spawn(command, gitArgs, {
       cwd: options.cwd,
       env: gitEnvironment(options.env),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [hasInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
     const kill = (message: string, code: string) => {
@@ -169,6 +172,12 @@ export function runGit(
     // across two data events must not become a replacement character.
     stdoutStream.setEncoding('utf8');
     stderrStream.setEncoding('utf8');
+    if (hasInput && child.stdin) {
+      child.stdin.on('error', () => {
+        // Ignore EPIPE when git exits before consuming all stdin.
+      });
+      child.stdin.end(options.input);
+    }
     stdoutStream.on('data', (chunk: string) => {
       stdout += chunk;
       options.onStdout?.(chunk);
