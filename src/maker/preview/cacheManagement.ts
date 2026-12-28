@@ -196,16 +196,19 @@ async function cacheInventory(project: string, signal?: AbortSignal) {
     let tempDir: string | undefined;
     try {
       tempDir = resolveWindowsDownloadCacheTempDir();
-    } catch {
-      tempDir = undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        warnings.push('无法完整读取 Windows 下载缓存目录。');
+      }
     }
-    if (tempDir)
-      for (const entry of await directoryEntries(tempDir)) {
+    if (tempDir) {
+      for (const entry of await inspectEntries(tempDir)) {
         if (!entry.isDirectory() || !/^maker-cache-[a-f0-9]{16}$/.test(entry.name)) continue;
         const directory = path.join(tempDir, entry.name);
         if (!smallJson(path.join(directory, '.maker-preview-owner.json'))?.storage) continue;
         temporary += await sizeOf(directory, signal, warnings);
       }
+    }
   }
   return { root, entries, warnings, unattributed, temporary };
 }

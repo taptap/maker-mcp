@@ -28,7 +28,7 @@ describe('localBuilder LazyMetaCache._resolve_path_to_uuid guard', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  test('handles Windows-style OSError from Path.resolve on non-path Lua strings without failing scan', () => {
+  test('handles Windows WinError 123 on non-path Lua strings while re-raising PermissionError', () => {
     const python = findPython();
     if (!python) return;
 
@@ -45,10 +45,14 @@ describe('localBuilder LazyMetaCache._resolve_path_to_uuid guard', () => {
       'import importlib.util, json, pathlib, sys',
       `sys.path.insert(0, ${JSON.stringify(builderDir)})`,
       'orig_resolve = pathlib.Path.resolve',
+      'class SimulatedWinError123(OSError):',
+      '    winerror = 123',
       'def win_strict_resolve(self, *args, **kwargs):',
       '    text = str(self)',
+      '    if text.endswith("ui/local.png") or text.endswith("ui\\\\local.png"):',
+      '        raise PermissionError(13, "Permission denied", text)',
       '    if ":" in text and not (len(text) >= 2 and text[1] == ":" and ":" not in text[2:]):',
-      '        raise OSError(123, "Invalid filename syntax", text)',
+      '        raise SimulatedWinError123(22, "Invalid filename syntax", text)',
       '    return orig_resolve(self, *args, **kwargs)',
       'pathlib.Path.resolve = win_strict_resolve',
       'import project_builder',
@@ -56,11 +60,19 @@ describe('localBuilder LazyMetaCache._resolve_path_to_uuid guard', () => {
       'results = {}',
       'def fake_main():',
       '    cache = LazyMetaCache(enhanced_refs=True)',
-      '    cache._remote_path_to_uuid["official-res"] = {"ui/icon.png": "remote-uuid-1"}',
+      '    cache._remote_path_to_uuid["official-res"] = {',
+      '        "ui/icon.png": "remote-uuid-1",',
+      '        "ui/local.png": "remote-uuid-shadow",',
+      '    }',
       '    source_file = ' + JSON.stringify(path.join(liveDevDir, '__maker_live_dev_bridge.lua')),
       '    results["invalid_colon"] = cache._resolve_path_to_uuid("[MakerLiveDev] cjson.encode error: ", source_file)',
       '    results["invalid_colon_cached"] = cache._resolve_path_to_uuid("[MakerLiveDev] cjson.encode error: ", source_file)',
       '    results["remote_hit"] = cache._resolve_path_to_uuid("ui/icon.png", source_file)',
+      '    try:',
+      '        cache._resolve_path_to_uuid("ui/local.png", source_file)',
+      '        results["permission_error"] = "swallowed"',
+      '    except PermissionError as exc:',
+      '        results["permission_error"] = f"PermissionError:{exc.errno}"',
       '    print(json.dumps(results))',
       'project_builder.main = fake_main',
       `spec = importlib.util.spec_from_file_location("maker_local_preview_builder", ${JSON.stringify(builderPath)})`,
@@ -81,6 +93,7 @@ describe('localBuilder LazyMetaCache._resolve_path_to_uuid guard', () => {
       invalid_colon: null,
       invalid_colon_cached: null,
       remote_hit: 'remote-uuid-1',
+      permission_error: 'PermissionError:13',
     });
   });
 });

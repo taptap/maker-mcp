@@ -306,12 +306,22 @@ def main() -> None:
 
     # 3. Guard LazyMetaCache._resolve_path_to_uuid against Windows WinError 123 / invalid path syntax
     # when enhanced_refs scans non-path Lua strings (e.g. log strings containing ':').
+    # Permission and other I/O errors (e.g. EACCES) are re-raised unchanged.
     orig_resolve_path_to_uuid = LazyMetaCache._resolve_path_to_uuid
+
+    def _is_invalid_path_syntax_error(exc: BaseException) -> bool:
+        if isinstance(exc, ValueError):
+            return True
+        if isinstance(exc, OSError):
+            return getattr(exc, 'winerror', None) == 123
+        return False
 
     def patched_resolve_path_to_uuid(self, path: str, source_path: str):
         try:
             return orig_resolve_path_to_uuid(self, path, source_path)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if not _is_invalid_path_syntax_error(exc):
+                raise
             if not source_path:
                 self._path_resolve_cache[f'{source_path}:{path}'] = None
                 return None

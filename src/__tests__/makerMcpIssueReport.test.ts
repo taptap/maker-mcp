@@ -981,13 +981,15 @@ describe('Maker MCP issue report', () => {
   });
 
   test('redacts Windows 8.3 short home paths from TEMP/TMP/USERPROFILE in issue reports', () => {
+    const shortTemp = 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp';
     const issue = buildMakerMcpIssue({
       context: {
         summary:
           "win32 preview.start 失败：ENOENT: lstat 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp\\maker-cache-abc\\.maker-preview-owner.json'",
         error_message:
-          'Failed at c:/users/verylo~1/AppData/Local/Temp/dsh-win-bash-1 and C:\\Users\\C34A~1\\AppData\\Local\\Temp\\x',
+          'Failed at c:/users/verylo~1/AppData/Local/Temp/dsh-win-bash-1 and C:\\Users/verylo~1\\AppData/Local/Temp/mixed and C:\\Users\\C34A~1\\AppData\\Local\\Temp\\x',
         error_data: {
+          output: JSON.stringify({ file: shortTemp, longFile: 'C:\\Users\\VeryLongUsername\\a' }),
           shared_temp: 'D:\\SharedTemp\\maker-cache-xyz',
           other_user: 'C:\\Users\\OTHER~1\\Documents\\file.txt',
         },
@@ -1010,7 +1012,7 @@ describe('Maker MCP issue report', () => {
       },
       homeDir: 'C:\\Users\\VeryLongUsername',
       environment: {
-        TEMP: 'C:\\Users\\VERYLO~1\\AppData\\Local\\Temp',
+        TEMP: shortTemp,
         TMP: 'C:\\Users\\C34A~1\\AppData\\Local\\Temp',
       },
     });
@@ -1024,6 +1026,7 @@ describe('Maker MCP issue report', () => {
       '~\\\\AppData\\\\Local\\\\Temp\\\\maker-cache-abc\\\\.maker-preview-owner.json'
     );
     expect(issue.body).toContain('~/AppData/Local/Temp/dsh-win-bash-1');
+    expect(issue.body).toContain('~\\\\AppData/Local/Temp/mixed');
     expect(issue.body).toContain('D:\\\\SharedTemp\\\\maker-cache-xyz');
     expect(issue.body).toContain('C:\\\\Users\\\\OTHER~1\\\\Documents\\\\file.txt');
   });

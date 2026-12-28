@@ -980,28 +980,40 @@ function normalizeHomePaths(
   return result;
 }
 
+function homePathPattern(candidate: string): RegExp | undefined {
+  const trimmed = candidate.replace(/[\\/]+$/u, '');
+  if (!trimmed) return undefined;
+  if (WINDOWS_DRIVE_PATH.test(trimmed)) {
+    const segments = trimmed.split(/[\\/]+/u).filter(Boolean);
+    if (segments.length === 0) return undefined;
+    return new RegExp(segments.map(escapeRegExp).join('(?:\\\\+|/)'), 'giu');
+  }
+  return new RegExp(escapeRegExp(trimmed), 'gu');
+}
+
 function replaceHomePath(
   value: string,
   homeDir: string,
   homeAliases: readonly string[] = []
 ): string {
-  const variants = new Set<string>();
+  const candidates = new Map<string, string>();
   for (const candidate of [homeDir, ...homeAliases]) {
     const trimmed = candidate.replace(/[\\/]+$/u, '');
     if (!trimmed) continue;
-    variants.add(trimmed);
-    variants.add(trimmed.replaceAll('\\', '/'));
-    variants.add(trimmed.replaceAll('/', '\\'));
+    const key = WINDOWS_DRIVE_PATH.test(trimmed)
+      ? trimmed.replace(/[\\/]+/gu, '\\').toLowerCase()
+      : trimmed;
+    if (!candidates.has(key)) candidates.set(key, trimmed);
   }
-  if (variants.size === 0) {
+  if (candidates.size === 0) {
     return value;
   }
 
   let result = value;
-  const sortedVariants = [...variants].sort((left, right) => right.length - left.length);
-  for (const variant of sortedVariants) {
-    const flags = WINDOWS_DRIVE_PATH.test(variant) ? 'giu' : 'gu';
-    result = result.replace(new RegExp(escapeRegExp(variant), flags), '~');
+  const sorted = [...candidates.values()].sort((left, right) => right.length - left.length);
+  for (const candidate of sorted) {
+    const pattern = homePathPattern(candidate);
+    if (pattern) result = result.replace(pattern, '~');
   }
   return result;
 }
