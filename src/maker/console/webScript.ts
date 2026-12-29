@@ -1644,7 +1644,12 @@ async function api(path, options = {}) {
     });
     const data = await response.json();
     received = true;
-    if (!response.ok) throw new Error(text(data.error, '请求失败（HTTP ' + response.status + '）'));
+    if (!response.ok) {
+      const err = new Error(text(data.error, '请求失败（HTTP ' + response.status + '）'));
+      err.status = response.status;
+      if (typeof data.code === 'string' && data.code) err.code = data.code;
+      throw err;
+    }
     return data;
   } catch (error) {
     if (!received && !disposed) {
@@ -1902,6 +1907,16 @@ function chooseProject(key, updateUrl = true) {
       void left.then(ok => { if (ok) chooseProject(key, updateUrl); });
       return;
     }
+    const leftParticle = leaveParticleEditor('切换项目');
+    if (leftParticle === false) {
+      $('project-picker').value = selected;
+      return;
+    }
+    if (leftParticle && typeof leftParticle.then === 'function') {
+      $('project-picker').value = selected;
+      void leftParticle.then(ok => { if (ok) chooseProject(key, updateUrl); });
+      return;
+    }
   }
   const project = state.projects.find(p => p.key === key);
   const switchedProject = key !== selected;
@@ -1915,7 +1930,7 @@ function chooseProject(key, updateUrl = true) {
     bridgeSyncingProject = key || '';
   }
   selected = key;
-  if (!project?.valid && !['projects','documents','other','svg-editor'].includes(page)) page = 'projects';
+  if (!project?.valid && !['projects','documents','other','svg-editor','particles'].includes(page)) page = 'projects';
   if (updateUrl) setProjectQuery();
   if (updateUrl) void api('/api/console-preferences', {
     method:'PUT',body:{selectedProjectKey:key || null}
@@ -1951,7 +1966,7 @@ function updateChrome() {
   if (shutdownButton) shutdownButton.disabled = !loaded || offline || shutdownPending;
   $('footer-path').textContent = currentProject()?.path || '';
   document.querySelectorAll('nav [data-page]').forEach(b => {
-    b.disabled = !loaded || (!['documents','settings','other','svg-editor'].includes(b.dataset.page) && !currentProject()?.valid);
+    b.disabled = !loaded || (!['documents','settings','other','svg-editor','particles'].includes(b.dataset.page) && !currentProject()?.valid);
     if (b.dataset.page === page) b.setAttribute('aria-current','page');
     else b.removeAttribute('aria-current');
   });
@@ -1961,7 +1976,7 @@ function updateChrome() {
     build: ['工作区', '构建与测试'],
     git: ['工作区', 'Git 版本管理'],
     'project-assets': ['资料与工具', '项目文件'],
-    particles: ['创作台', '粒子'],
+    particles: ['创作台', typeof particleSubtabTitle === 'function' ? particleSubtabTitle() : '粒子'],
     documents: ['资料与工具', '文档 / Skill'],
     canvas: ['创作台', '自由画布'],
     'ui-editor': ['创作台', 'UI 编辑器'],
@@ -5215,7 +5230,7 @@ function renderUiEditor() {
 }
 function protectUiEditorUnload(event) {
   const editor = uiEditorState();
-  if (editor?.isDirty?.() || editor?.isBusy?.()) {
+  if (editor?.isDirty?.() || editor?.isBusy?.() || particleSession?.isDirty?.()) {
     event.preventDefault(); event.returnValue = '';
   }
 }
@@ -5379,7 +5394,15 @@ function renderSvgEditor() {
   host.append(frame);
 }
 function navigate(next, options) {
-  if (!currentProject()?.valid && !['projects','documents','settings','other','svg-editor'].includes(next)) return;
+  if (!currentProject()?.valid && !['projects','documents','settings','other','svg-editor','particles'].includes(next)) return;
+  if (page === 'particles' && next !== 'particles') {
+    const leftParticle = leaveParticleEditor('离开粒子页面');
+    if (leftParticle === false) return;
+    if (leftParticle && typeof leftParticle.then === 'function') {
+      void leftParticle.then(ok => { if (ok) navigate(next, options); });
+      return;
+    }
+  }
   closePreviewMenu(false, true);
   viewEpoch++; commitRequest++; gitLoading = false; page = next;
   render(options);
@@ -5410,7 +5433,7 @@ function render(options) {
   if (page === 'ui-editor') { renderUiEditor(); return; }
   if (page === 'svg-editor') { renderSvgEditor(); return; }
   if (plugin) { renderPlugin(plugin); return; }
-  const activeView = page === 'documents' || page === 'settings' || page === 'other'
+  const activeView = page === 'documents' || page === 'settings' || page === 'other' || page === 'particles'
     ? page
     : (page === 'projects' || !currentProject()?.valid ? 'projects' : page);
   if ($('view')?.dataset) $('view').dataset.view = activeView;
@@ -5418,11 +5441,11 @@ function render(options) {
   if (page === 'documents') { void renderDocuments(); return; }
   if (page === 'settings') { void renderSettingsPage(); return; }
   if (page === 'other') { renderOther(); return; }
+  if (page === 'particles') { renderParticles(options?.effectPath, options?.tab); return; }
   if (page === 'projects' || !currentProject()?.valid) renderProjects();
   else if (page === 'build') renderBuild();
   else if (page === 'git') renderGit();
   else if (page === 'project-assets') renderProjectAssets();
-  else if (page === 'particles') renderParticles(options?.effectPath);
   else renderOverview();
 }
 async function loadProject(options = {}) {
@@ -5493,7 +5516,7 @@ async function pollState() {
   if (first && currentProject()?.valid && initialQuery.get('page') === 'build') { page = 'build'; void refreshPreview(); }
   if (first && currentProject()?.valid && initialQuery.get('page') === 'git') { page = 'git'; void loadGit(false); }
   if (first && currentProject()?.valid && initialQuery.get('page') === 'project-assets') page = 'project-assets';
-  if (first && currentProject()?.valid && initialQuery.get('page') === 'particles') page = 'particles';
+  if (first && initialQuery.get('page') === 'particles') page = 'particles';
   if (first && initialQuery.get('page') === 'documents') page = 'documents';
   if (first && initialQuery.get('page') === 'settings') page = 'settings';
   if (first && initialQuery.get('page') === 'other') page = 'other';
@@ -5531,7 +5554,7 @@ async function pollState() {
   }
   renderConnectionBadge();
   lastStateError = '';
-  if (selected && !currentProject()?.valid && !['projects','documents','settings','other','svg-editor'].includes(page)) page = 'projects';
+  if (selected && !currentProject()?.valid && !['projects','documents','settings','other','svg-editor','particles'].includes(page)) page = 'projects';
   let projectChanged = false;
   if (first && projectNotice === '') projectNotice = currentProjectNotice();
   else projectChanged = publishProjectChange();

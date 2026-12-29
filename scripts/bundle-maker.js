@@ -31,6 +31,18 @@ function editorAssets(relative = '') {
   );
 }
 
+function particleEditorAssets(relative = '') {
+  const root = join(projectRoot, 'src/maker/particleEditor/web');
+  return Object.fromEntries(
+    readdirSync(join(root, relative), { withFileTypes: true }).flatMap((entry) => {
+      const name = relative + entry.name;
+      if (entry.isDirectory()) return Object.entries(particleEditorAssets(name + '/'));
+      if (!entry.isFile()) throw new Error('Particle editor assets must be regular files: ' + name);
+      return [[name, readFileSync(join(root, name)).toString('base64')]];
+    })
+  );
+}
+
 console.log('🚀 Bundling TapTap Maker...');
 console.log('📁 Project root:', projectRoot);
 
@@ -54,7 +66,9 @@ if (!existsSync(distDir)) {
 try {
   checkDemoResources(projectRoot, { requireCdn: true });
   const preview = await esbuild.build({
-    entryPoints: [join(projectRoot, 'packages/maker-canvas/src/modelPreview/modelPreviewClient.ts')],
+    entryPoints: [
+      join(projectRoot, 'packages/maker-canvas/src/modelPreview/modelPreviewClient.ts'),
+    ],
     bundle: true,
     platform: 'browser',
     target: 'es2020',
@@ -75,8 +89,13 @@ try {
   });
   const svgBoardRuntime = await esbuild.build({
     entryPoints: [join(projectRoot, 'src/maker/svgEditor/boardRuntimeEntry.ts')],
-    bundle: true, platform: 'browser', target: 'es2020', format: 'iife', minify: true,
-    write: false, legalComments: 'none',
+    bundle: true,
+    platform: 'browser',
+    target: 'es2020',
+    format: 'iife',
+    minify: true,
+    write: false,
+    legalComments: 'none',
   });
   const svgParticleRuntime = await esbuild.build({
     entryPoints: [join(projectRoot, 'src/maker/svgEditor/particleRuntimeEntry.ts')],
@@ -84,6 +103,16 @@ try {
     platform: 'browser',
     target: 'es2020',
     format: 'iife',
+    write: false,
+    minify: true,
+    legalComments: 'none',
+  });
+  const effectEditorClient = await esbuild.build({
+    entryPoints: [join(projectRoot, 'src/maker/particleEditor/client/effectEditorMain.ts')],
+    bundle: true,
+    platform: 'browser',
+    target: 'es2020',
+    format: 'esm',
     write: false,
     minify: true,
     legalComments: 'none',
@@ -102,7 +131,8 @@ try {
         setup(build) {
           build.onLoad(
             {
-              filter: /(?:presetData|assetPresetData|modelPresetData|templateModelData|tutorialCanvasBundle)\.json$/,
+              filter:
+                /(?:presetData|assetPresetData|modelPresetData|templateModelData|tutorialCanvasBundle)\.json$/,
             },
             ({ path }) => {
               // Keep template JSON compact even when the surrounding bundle is not minified.
@@ -150,6 +180,8 @@ const __MAKER_BUNDLE_URL__ = import.meta.url;
     define: {
       __MAKER_DEMO_BUNDLED__: 'true',
       __MAKER_UI_EDITOR_ASSETS__: JSON.stringify(editorAssets()),
+      __MAKER_PARTICLE_EDITOR_ASSETS__: JSON.stringify(particleEditorAssets()),
+      __MAKER_EFFECT_EDITOR_SCRIPT__: JSON.stringify(effectEditorClient.outputFiles[0].text),
       __MAKER_MODEL_PREVIEW_SCRIPT__: JSON.stringify(preview.outputFiles[0].text),
       __MAKER_SVG_BOARD_RUNTIME_SCRIPT__: JSON.stringify(svgBoardRuntime.outputFiles[0].text),
       __MAKER_SVG_PARTICLE_RUNTIME_SCRIPT__: JSON.stringify(svgParticleRuntime.outputFiles[0].text),

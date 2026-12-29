@@ -14,3 +14,5 @@ bin/
 .vscode/
 coverage/
 *.log
+src/maker/particleEditor/client/
+src/maker/particleEditor/web/

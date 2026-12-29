@@ -66,8 +66,31 @@ export function getLegacyPatPath(): string {
   return path.join(os.homedir(), '.maker-pat');
 }
 
+function shouldFallbackToDefaultMakerHome(): boolean {
+  if (!process.env[MAKER_HOME_ENV]) {
+    return false;
+  }
+  if (
+    process.env.TAPTAP_MAKER_REUSE_DEFAULT_AUTH !== '1' ||
+    process.env.TAPTAP_MAKER_ISOLATE_AUTH === '1' ||
+    process.env.NODE_ENV === 'test' ||
+    Boolean(process.env.JEST_WORKER_ID)
+  ) {
+    return false;
+  }
+  return path.resolve(getMakerHome()) !== path.resolve(getDefaultMakerHome());
+}
+
+function readDefaultCredentialFallback<T>(fileName: string): T | null {
+  if (!shouldFallbackToDefaultMakerHome()) {
+    return null;
+  }
+  return readJsonFile<T>(path.join(getDefaultMakerHome(), fileName));
+}
+
 export function loadJwt(): MakerJwt | null {
-  const jwt = readJsonFile<MakerJwt>(getJwtPath());
+  const jwt =
+    readJsonFile<MakerJwt>(getJwtPath()) || readDefaultCredentialFallback<MakerJwt>('jwt.json');
   return jwt?.token ? jwt : null;
 }
 
@@ -86,7 +109,8 @@ export function clearJwt(): void {
 }
 
 export function loadPat(): MakerPat | null {
-  const pat = readJsonFile<MakerPat>(getPatPath());
+  const pat =
+    readJsonFile<MakerPat>(getPatPath()) || readDefaultCredentialFallback<MakerPat>('pat.json');
   if (pat?.token) {
     return pat;
   }
@@ -145,7 +169,9 @@ export function clearTapDeviceSession(): void {
 }
 
 export function loadTapAuth(): MakerTapAuth | null {
-  const auth = readJsonFile<MakerTapAuth>(getTapAuthPath());
+  const auth =
+    readJsonFile<MakerTapAuth>(getTapAuthPath()) ||
+    readDefaultCredentialFallback<MakerTapAuth>('tap-auth.json');
   return auth?.kid && auth?.mac_key ? auth : null;
 }
 
