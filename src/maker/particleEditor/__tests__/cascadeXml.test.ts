@@ -391,4 +391,56 @@ void light() {
     expect(outXml).toContain('material="nested/fx/Glow.material"');
     expect(outXml).toContain('mesh="nested/fx/Orb.mdl"');
   });
+
+  test('mergeEmittersFromBundle prefers bundle root over entry-relative for materials/meshes while keeping relative shader includes first', () => {
+    const encoder = new TextEncoder();
+    const targetDoc = parseCascadeDoc(COMPLEX_CLOUD_XML);
+    const targetFiles = new Map<string, Uint8Array>();
+    const sourceXml = `<?xml version="1.0"?>
+<ParticleSystem version="2">
+  <Emitter emitterName="RootLayer">
+    <Required material="Glow.material" emitterDuration="1.0" />
+    <TypeDataMesh mesh="Orb.mdl" />
+  </Emitter>
+  <Emitter emitterName="NestedLayer">
+    <Required material="fx/Glow.material" emitterDuration="1.0" />
+    <TypeDataMesh mesh="fx/Orb.mdl" />
+  </Emitter>
+</ParticleSystem>`;
+    const sourceFiles = new Map<string, Uint8Array>([
+      ['Glow.material', encoder.encode('<material><surfaceshader name="root.shader"/></material>')],
+      ['root.shader', encoder.encode('// root shader')],
+      ['Orb.mdl', new Uint8Array([1, 1, 1])],
+      [
+        'fx/Glow.material',
+        encoder.encode('<material><surfaceshader name="fx/custom.shader"/></material>'),
+      ],
+      ['fx/custom.shader', encoder.encode('#include "common.shaderinc"\nvoid main(){}')],
+      ['fx/common.shaderinc', encoder.encode('// nested include')],
+      ['common.shaderinc', encoder.encode('// root include')],
+      ['fx/Orb.mdl', new Uint8Array([2, 2, 2])],
+    ]);
+    const res = mergeEmittersFromBundle({
+      targetDoc,
+      targetFiles,
+      sourceXml,
+      sourceFiles,
+      sourceEntryPath: 'fx/Foo.effect',
+      emitterIndices: [0, 1],
+      prefix: 'same',
+    });
+    expect(res.addedCount).toBe(2);
+    expect(targetFiles.has('same/Glow.material')).toBe(true);
+    expect(targetFiles.has('same/Orb.mdl')).toBe(true);
+    expect(targetFiles.has('same/fx/Glow.material')).toBe(true);
+    expect(targetFiles.has('same/fx/Orb.mdl')).toBe(true);
+    // Shader include still resolves relative sibling before root
+    expect(targetFiles.has('same/fx/common.shaderinc')).toBe(true);
+    expect(targetFiles.has('same/common.shaderinc')).toBe(false);
+    const outXml = serializeCascadeDoc(targetDoc);
+    expect(outXml).toContain('material="same/Glow.material"');
+    expect(outXml).toContain('mesh="same/Orb.mdl"');
+    expect(outXml).toContain('material="same/fx/Glow.material"');
+    expect(outXml).toContain('mesh="same/fx/Orb.mdl"');
+  });
 });

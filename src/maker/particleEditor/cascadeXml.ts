@@ -1159,22 +1159,29 @@ export function mergeEmittersFromBundle(input: {
     return undefined;
   };
 
-  const resolveSourceKey = (ref: string, fromKey?: string): string | undefined => {
+  const resolveSourceKey = (
+    ref: string,
+    fromKey?: string,
+    preferRelative = false
+  ): string | undefined => {
     const clean = ref.replace(/\\/g, '/').trim();
     if (!clean) return undefined;
-    if (fromKey) {
+    const lookupRelative = (): string | undefined => {
+      if (!fromKey) return undefined;
       const slash = fromKey.lastIndexOf('/');
-      if (slash > 0) {
-        const relativeCand = normalizePosix(`${fromKey.slice(0, slash)}/${clean}`);
-        const hit = lookupSourceKey(relativeCand);
-        if (hit) return hit;
-      }
+      if (slash <= 0) return undefined;
+      const relativeCand = normalizePosix(`${fromKey.slice(0, slash)}/${clean}`);
+      return lookupSourceKey(relativeCand);
+    };
+    const lookupRoot = (): string | undefined => lookupSourceKey(normalizePosix(clean));
+    if (preferRelative || clean.startsWith('../')) {
+      return lookupRelative() ?? lookupRoot();
     }
-    return lookupSourceKey(normalizePosix(clean));
+    return lookupRoot() ?? lookupRelative();
   };
 
-  const copyDependency = (ref: string, fromKey?: string): string => {
-    const srcKey = resolveSourceKey(ref, fromKey);
+  const copyDependency = (ref: string, fromKey?: string, preferRelative = false): string => {
+    const srcKey = resolveSourceKey(ref, fromKey, preferRelative);
     if (!srcKey) return ref;
     const existingDest = copiedMap.get(srcKey);
     if (existingDest) return existingDest;
@@ -1187,13 +1194,16 @@ export function mergeEmittersFromBundle(input: {
     const ext = dot >= 0 ? srcKey.slice(dot).toLowerCase() : '';
     if (ext === '.material' || ext === '.shader' || ext === '.shaderinc') {
       const text = decoder.decode(raw);
-      const rewritten = rewriteRefsInText(ext, text, (depRef) => copyDependency(depRef, srcKey));
+      const preferRelativeDeps = ext === '.shader' || ext === '.shaderinc';
+      const rewritten = rewriteRefsInText(ext, text, (depRef) =>
+        copyDependency(depRef, srcKey, preferRelativeDeps)
+      );
       targetFiles.set(destKey, encoder.encode(rewritten));
     } else {
       targetFiles.set(destKey, new Uint8Array(raw));
       if (/\.(png|jpe?g|webp|dds|ktx|tga)$/i.test(ext)) {
         const sidecar = srcKey.replace(/\.[^.]+$/, '.xml');
-        if (sourceFiles.has(sidecar)) copyDependency(sidecar, srcKey);
+        if (sourceFiles.has(sidecar)) copyDependency(sidecar);
       }
     }
     copiedFiles.push(destKey);
