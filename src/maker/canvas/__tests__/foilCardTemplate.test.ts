@@ -7,6 +7,8 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import { MakerCanvasFiles } from '../files.js';
 import { handleCanvasProjectRoute } from '../../console/canvasRoutes.js';
+import { ConsoleProjects } from '../../console/projects.js';
+import { startConsoleServer } from '../../console/server.js';
 import { emptyDocument } from '../model.js';
 import {
   createCanvasTemplateModel,
@@ -287,6 +289,15 @@ describe('official Card FX builtin canvas presets (category: 卡牌)', () => {
       expect(htmlRes.headers['content-security-policy']).toContain(
         'http://127.0.0.1:56994/api/projects/proj_key_1/canvas-foil-preview/'
       );
+      // Nested child views (index.html / entrance.html) omit frame-ancestors so opaque-origin
+      // gallery_ui.html can embed them, while gallery_ui.html itself retains frame-ancestors 'self'.
+      expect(htmlRes.headers['content-security-policy']).not.toContain('frame-ancestors');
+
+      fs.writeFileSync(path.join(webDir, 'gallery_ui.html'), html, 'utf8');
+      const galleryRes = await invoke('canvas-foil-preview/test_card/web/gallery_ui.html');
+      expect(galleryRes.status).toBe(200);
+      expect(galleryRes.headers['content-security-policy']).toContain('sandbox allow-scripts');
+      expect(galleryRes.headers['content-security-policy']).toContain("frame-ancestors 'self'");
 
       // bytes=0-0 must return exactly 1 byte, not the entire file
       const r0 = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
@@ -380,6 +391,89 @@ describe('official Card FX builtin canvas presets (category: 卡牌)', () => {
       expect(fs.existsSync(path.join(outFlat, 'luatween_tracks.json'))).toBe(true);
       expect(fs.existsSync(path.join(outFlat, 'urhox', 'scripts', 'LuaTween.lua'))).toBe(true);
     } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  test('console server allows opaque-origin read-only foil textures and gallery child iframes while blocking writes and foreign origins', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'maker-foil-server-'));
+    const projectDir = path.join(tmpBase, 'project');
+    const webDir = path.join(projectDir, 'assets', 'FoilCard', 'test_card', 'web');
+    const texDir = path.join(projectDir, 'assets', 'FoilCard', 'test_card', 'textures');
+    fs.mkdirSync(path.join(projectDir, '.maker-mcp'), { recursive: true });
+    fs.mkdirSync(path.join(projectDir, '.project'), { recursive: true });
+    fs.writeFileSync(
+      path.join(projectDir, '.maker-mcp', 'config.json'),
+      JSON.stringify({ project_id: 'test-foil-proj' })
+    );
+    fs.writeFileSync(
+      path.join(projectDir, '.project', 'project.json'),
+      JSON.stringify({ taptap_publish: { title: 'test-foil-proj' } })
+    );
+    fs.mkdirSync(webDir, { recursive: true });
+    fs.mkdirSync(texDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(webDir, 'index.html'),
+      '<!doctype html><html><body><script>window.__ready=true;</script></body></html>'
+    );
+    fs.writeFileSync(
+      path.join(texDir, 'print.png'),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+    );
+
+    const registry = new ConsoleProjects(path.join(tmpBase, 'registry.json'));
+    const registered = registry.add(projectDir);
+    const server = await startConsoleServer({
+      registry,
+      execute: async () => ({
+        ok: true,
+        action: 'status',
+        summary: 'ok',
+        stdout: '',
+        stderr: '',
+        durationMs: 1,
+      }),
+      html: '<!doctype html><html><body>console</body></html>',
+      version: '0.0.0-test',
+    });
+
+    try {
+      const base = `${server.origin}/api/projects/${registered.key}`;
+
+      // Opaque-origin sandboxed preview texture read (Origin: null, Sec-Fetch-Site: cross-site) succeeds
+      const texRes = await fetch(`${base}/canvas-foil-preview/test_card/textures/print.png`, {
+        headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+      });
+      expect(texRes.status).toBe(200);
+      expect(texRes.headers.get('access-control-allow-origin')).toBe('*');
+
+      // Gallery-nested child iframe navigation (Sec-Fetch-Dest: iframe, Sec-Fetch-Site: cross-site) succeeds
+      const childRes = await fetch(`${base}/canvas-foil-preview/test_card/web/index.html`, {
+        headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' },
+      });
+      expect(childRes.status).toBe(200);
+      expect(childRes.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+      expect(childRes.headers.get('content-security-policy')).not.toContain('frame-ancestors');
+
+      // Foreign web origin is still rejected with 403 even on read-only foil textures
+      const foreignRes = await fetch(`${base}/canvas-foil-preview/test_card/textures/print.png`, {
+        headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+      });
+      expect(foreignRes.status).toBe(403);
+
+      // Opaque-origin write attempt against console API is still rejected with 403
+      const deleteRes = await fetch(`${base}/assets/delete`, {
+        method: 'POST',
+        headers: {
+          origin: 'null',
+          'sec-fetch-site': 'cross-site',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ path: 'assets/FoilCard/test_card/textures/print.png' }),
+      });
+      expect(deleteRes.status).toBe(403);
+    } finally {
+      await server.close();
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }
   });

@@ -464,13 +464,33 @@ export async function startConsoleServer(options: {
         /^\/api\/(?:projects\/[^/]+\/)?svg-editor\/canvases\/[^/]+\/plugins\/[^/]+(?:\/.*)?$/.test(
           url.pathname
         );
+      // Read-only foil preview textures/videos and gallery-nested card viewers are requested by
+      // opaque-origin sandboxed preview iframes (Origin: null, Sec-Fetch-Site: cross-site).
+      const isSandboxedFoilMediaRead =
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        (!request.headers.origin || request.headers.origin === 'null') &&
+        /^\/api\/projects\/[^/]+\/canvas-foil-preview\/[A-Za-z0-9_-]{1,80}\/textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm))$/.test(
+          url.pathname
+        );
+      const isSandboxedFoilChildFrame =
+        request.method === 'GET' &&
+        (!request.headers.origin || request.headers.origin === 'null') &&
+        request.headers['sec-fetch-dest'] === 'iframe' &&
+        /^\/api\/projects\/[^/]+\/canvas-foil-preview\/[A-Za-z0-9_-]{1,80}\/web\/(?:index|entrance)\.html$/.test(
+          url.pathname
+        );
       if (
         request.headers.host !== new URL(origin).host ||
         (request.headers.origin &&
           request.headers.origin !== origin &&
           !isSandboxedPluginAssetRead &&
+          !isSandboxedFoilMediaRead &&
+          !isSandboxedFoilChildFrame &&
           !(isSvgRuntimeRead && request.headers.origin === 'null')) ||
-        (request.headers['sec-fetch-site'] === 'cross-site' && !isSvgRuntimeRead)
+        (request.headers['sec-fetch-site'] === 'cross-site' &&
+          !isSvgRuntimeRead &&
+          !isSandboxedFoilMediaRead &&
+          !isSandboxedFoilChildFrame)
       ) {
         throw new ConsoleError('Foreign host or origin rejected.', 403);
       }

@@ -368,10 +368,11 @@ let back = false,
 function mediaUrl(source, frame = false) {
   if (!source) return null;
   try {
-    const url = new URL(source, document.baseURI);
+    const base = new URL(document.baseURI);
+    const url = new URL(source, base);
     if (!frame && url.protocol === 'data:' && source.startsWith('data:image/')) return url;
-    if (url.protocol === 'file:' && location.protocol === 'file:') return url;
-    if (['http:', 'https:', 'blob:'].includes(url.protocol) && url.origin === location.origin) return url;
+    if (url.protocol === 'file:' && base.protocol === 'file:') return url;
+    if (['http:', 'https:', 'blob:'].includes(url.protocol) && url.origin === base.origin) return url;
   } catch {}
   return null;
 }

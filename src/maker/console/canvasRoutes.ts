@@ -166,6 +166,11 @@ export async function handleCanvasProjectRoute(options: {
         const scopedPreviewPrefix = safeHost
           ? `http://${safeHost}/api/projects/${encodeURIComponent(project.key)}/canvas-foil-preview/`
           : '';
+        // index.html and entrance.html may be nested inside the opaque-origin sandboxed
+        // gallery_ui.html iframe; omitting frame-ancestors only on those sandboxed read-only
+        // sub-views keeps the nested chain working without granting console origin privileges.
+        const allowsNestedGalleryFrame =
+          foilPreview[2] === 'web/index.html' || foilPreview[2] === 'web/entrance.html';
         response.setHeader(
           'Content-Security-Policy',
           [
@@ -179,7 +184,7 @@ export async function handleCanvasProjectRoute(options: {
             `frame-src ${scopedPreviewPrefix || "'none'"}`,
             "base-uri 'none'",
             "form-action 'none'",
-            "frame-ancestors 'self'",
+            ...(allowsNestedGalleryFrame ? [] : ["frame-ancestors 'self'"]),
           ].join('; ')
         );
         response.writeHead(200, {
