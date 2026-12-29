@@ -38,6 +38,7 @@ export function createAnimationCards(
     id: string;
     key: string;
     src: string;
+    apiBase: string;
     title: string;
     stage: HTMLElement;
     poster: HTMLCanvasElement;
@@ -46,10 +47,16 @@ export function createAnimationCards(
     failed: boolean;
     visible: boolean;
     lastActive: number;
+    lastReloadAt: number;
   };
   // Cap simultaneous active WebGL2 iframes safely below Chromium/Safari's 16-context hard limit.
   const MAX_ACTIVE_INTERACTIVE = 10;
+  // Renew short-lived foil preview session tokens before their 30-minute server TTL expires.
+  const FOIL_SESSION_KEEPALIVE_MS = 10 * 60 * 1000;
+  const FOIL_SESSION_RELOAD_COOLDOWN_MS = 15 * 1000;
   let interactiveClock = 0;
+  let keepaliveTimer: number | null = null;
+  let lastKeepaliveAt = 0;
   const interactiveFrames = new Map<string, InteractiveEntry>();
   const interactiveObserved = new Map<Element, string>();
   const observed = new Map<Element, string>();
@@ -64,12 +71,73 @@ export function createAnimationCards(
           }
           schedule();
         });
+  function syncKeepaliveTimer() {
+    if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
+    let hasMounted = false;
+    for (const entry of interactiveFrames.values()) {
+      if (entry.frame && entry.apiBase) {
+        hasMounted = true;
+        break;
+      }
+    }
+    if (hasMounted && keepaliveTimer === null) {
+      lastKeepaliveAt = Date.now();
+      keepaliveTimer = window.setInterval(keepaliveFoilSessions, FOIL_SESSION_KEEPALIVE_MS);
+    } else if (!hasMounted && keepaliveTimer !== null) {
+      window.clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    }
+  }
+  function reloadInteractiveEntry(entry: InteractiveEntry) {
+    const now = Date.now();
+    if (now - entry.lastReloadAt < FOIL_SESSION_RELOAD_COOLDOWN_MS) return;
+    entry.lastReloadAt = now;
+    releaseInteractiveFrame(entry);
+    entry.failed = false;
+    if (!paused && !document.hidden && entry.visible && entry.stage.isConnected) {
+      mountInteractiveFrame(entry);
+    }
+  }
+  function keepaliveFoilSessions() {
+    if (paused || document.hidden || typeof fetch !== 'function') return;
+    const bases = new Set<string>();
+    for (const entry of interactiveFrames.values()) {
+      if (entry.frame && entry.apiBase) bases.add(entry.apiBase);
+    }
+    if (!bases.size) {
+      syncKeepaliveTimer();
+      return;
+    }
+    lastKeepaliveAt = Date.now();
+    for (const apiBase of bases) {
+      void fetch(apiBase + '/canvas-foil-preview/keepalive', {
+        method: 'POST',
+        credentials: 'same-origin',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data === 'object' && data.renewed === 0) {
+            for (const entry of interactiveFrames.values()) {
+              if (entry.frame && entry.apiBase === apiBase) {
+                reloadInteractiveEntry(entry);
+              }
+            }
+          }
+        })
+        .catch(() => {
+          // Non-fatal: keep mounted preview and retry on next heartbeat or focus.
+        });
+    }
+  }
   function releaseInteractiveFrame(entry: InteractiveEntry) {
     if (entry.cleanupFrame) {
       entry.cleanupFrame();
       entry.cleanupFrame = null;
     }
-    if (!entry.frame) return;
+    if (!entry.frame) {
+      syncKeepaliveTimer();
+      return;
+    }
     try {
       entry.frame.src = 'about:blank';
     } catch {
@@ -77,6 +145,7 @@ export function createAnimationCards(
     }
     entry.frame.remove();
     entry.frame = null;
+    syncKeepaliveTimer();
   }
   function mountInteractiveFrame(entry: InteractiveEntry) {
     if (entry.frame || entry.failed) return;
@@ -98,12 +167,16 @@ export function createAnimationCards(
       releaseInteractiveFrame(entry);
     };
     const onMessage = (event: MessageEvent) => {
-      if (settled || entry.frame !== frame || event.source !== frame.contentWindow) return;
+      if (entry.frame !== frame || event.source !== frame.contentWindow) return;
       const type = event.data && typeof event.data === 'object' ? event.data.type : '';
+      if (type === 'maker-foil-preview-session-expired') {
+        reloadInteractiveEntry(entry);
+        return;
+      }
+      if (settled) return;
       if (type === 'maker-foil-preview-ready') {
         settled = true;
-        cleanup();
-        entry.cleanupFrame = null;
+        window.clearTimeout(timer);
         frame.style.opacity = '1';
       } else if (type === 'maker-foil-preview-error') {
         failToPoster();
@@ -116,6 +189,7 @@ export function createAnimationCards(
     frame.src = entry.src;
     entry.frame = frame;
     entry.stage.append(frame);
+    syncKeepaliveTimer();
   }
   function syncInteractivePool() {
     if (paused || document.hidden) {
@@ -179,6 +253,14 @@ export function createAnimationCards(
     schedule();
     syncInteractivePool();
   });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', () => {
+      if (paused || document.hidden) return;
+      if (Date.now() - lastKeepaliveAt >= FOIL_SESSION_KEEPALIVE_MS) {
+        keepaliveFoilSessions();
+      }
+    });
+  }
   function tick(now: number) {
     request = 0;
     if (paused) return;
@@ -305,6 +387,7 @@ export function createAnimationCards(
             id: node.id,
             key: embedKey,
             src: iframeSrc,
+            apiBase: apiMatch[1],
             title: node.title || '3D 炫卡',
             stage,
             poster,
@@ -313,6 +396,7 @@ export function createAnimationCards(
             failed: false,
             visible: !io,
             lastActive: ++interactiveClock,
+            lastReloadAt: 0,
           };
           const promote = () => {
             nextEntry.visible = true;

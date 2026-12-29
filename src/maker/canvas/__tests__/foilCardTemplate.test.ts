@@ -543,6 +543,57 @@ describe('official Card FX builtin canvas presets (category: 卡牌)', () => {
         body: JSON.stringify({ path: 'assets/FoilCard/test_card/textures/print.png' }),
       });
       expect(deleteRes.status).toBe(403);
+
+      // Keepalive rejects opaque/foreign origins with 403
+      const crossKeepalive = await fetch(`${base}/canvas-foil-preview/keepalive`, {
+        method: 'POST',
+        headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+      });
+      expect(crossKeepalive.status).toBe(403);
+
+      // Same-origin keepalive extends active session lifetime past the original 30-minute window
+      let fakeNow = Date.now();
+      const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+      try {
+        fakeNow += 20 * 60 * 1000;
+        const keepaliveRes = await fetch(`${base}/canvas-foil-preview/keepalive`, {
+          method: 'POST',
+          headers: { origin: server.origin, 'sec-fetch-site': 'same-origin' },
+        });
+        expect(keepaliveRes.status).toBe(200);
+        const keepaliveJson = (await keepaliveRes.json()) as { ok: boolean; renewed: number };
+        expect(keepaliveJson.ok).toBe(true);
+        expect(keepaliveJson.renewed).toBeGreaterThanOrEqual(1);
+
+        // At +40m from initial mint (only +20m after keepalive), the session token still works
+        fakeNow += 20 * 60 * 1000;
+        const stillValidRes = await fetch(
+          `${base}/canvas-foil-preview-s/${token}/test_card/web/index.html`,
+          {
+            headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' },
+          }
+        );
+        expect(stillValidRes.status).toBe(200);
+
+        // After >30m of complete inactivity, token expires and keepalive reports renewed: 0
+        fakeNow += 31 * 60 * 1000;
+        const expiredChildRes = await fetch(
+          `${base}/canvas-foil-preview-s/${token}/test_card/web/index.html`,
+          {
+            headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' },
+          }
+        );
+        expect(expiredChildRes.status).toBe(403);
+        const expiredKeepalive = await fetch(`${base}/canvas-foil-preview/keepalive`, {
+          method: 'POST',
+          headers: { origin: server.origin, 'sec-fetch-site': 'same-origin' },
+        });
+        expect(expiredKeepalive.status).toBe(200);
+        const expiredJson = (await expiredKeepalive.json()) as { ok: boolean; renewed: number };
+        expect(expiredJson.renewed).toBe(0);
+      } finally {
+        nowSpy.mockRestore();
+      }
     } finally {
       await server.close();
       fs.rmSync(tmpBase, { recursive: true, force: true });

@@ -469,8 +469,22 @@ function setRarity(rank) {
   slots[selected].rank = rank;
   caption();
 }
+let viewReadyHandler = null;
+let viewLoadGraceTimer = 0;
+function notifySessionExpired() {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'maker-foil-preview-session-expired' }, '*');
+    }
+  } catch {}
+}
 function removeViewer() {
   clearTimeout(viewTimer);
+  clearTimeout(viewLoadGraceTimer);
+  if (viewReadyHandler) {
+    window.removeEventListener('message', viewReadyHandler);
+    viewReadyHandler = null;
+  }
   viewer?.remove();
   viewer = null;
   el('message').textContent = '';
@@ -491,15 +505,37 @@ function showViewer(id) {
   frame.setAttribute('sandbox', 'allow-scripts');
   el(id).setAttribute('aria-pressed', 'true');
   el('message').textContent = '正在加载演出…';
-  viewTimer = setTimeout(() => {
+  let ready = false;
+  const failExpired = (msg) => {
+    if (ready || viewer !== frame) return;
     removeViewer();
-    el('message').textContent = '加载超时，请重新选择视图';
+    el('message').textContent = msg;
+    notifySessionExpired();
+  };
+  viewReadyHandler = (event) => {
+    if (viewer !== frame || event.source !== frame.contentWindow) return;
+    const type = event.data && typeof event.data === 'object' ? event.data.type : '';
+    if (type === 'maker-foil-preview-ready') {
+      ready = true;
+      clearTimeout(viewTimer);
+      clearTimeout(viewLoadGraceTimer);
+      el('message').textContent = '';
+      frame.style.opacity = 1;
+    } else if (type === 'maker-foil-preview-error') {
+      failExpired('预览加载失败，正在刷新会话…');
+    }
+  };
+  window.addEventListener('message', viewReadyHandler);
+  viewTimer = setTimeout(() => {
+    failExpired('加载超时，正在刷新预览会话…');
   }, 18000);
   frame.addEventListener('load', () => {
-    if (viewer !== frame) return;
-    clearTimeout(viewTimer);
-    el('message').textContent = '';
-    frame.style.opacity = 1;
+    if (ready || viewer !== frame) return;
+    clearTimeout(viewLoadGraceTimer);
+    // An HTTP 403 JSON error page still fires load without posting ready; recover cleanly.
+    viewLoadGraceTimer = setTimeout(() => {
+      failExpired('预览会话已过期，正在刷新…');
+    }, 6000);
   });
   frame.src = url.href;
   slots[selected].node.append(frame);

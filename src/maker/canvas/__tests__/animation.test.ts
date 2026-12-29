@@ -336,6 +336,164 @@ describe('animation output cards', () => {
     expect(disconnect).toHaveBeenCalled();
   });
 
+  test('keeps interactive foil preview sessions alive and reloads when expired', async () => {
+    const intervals = new Map<number, () => void>();
+    let timerId = 0;
+    const messageListeners = new Set<(event: { source: unknown; data: unknown }) => void>();
+    const iframes: Array<{
+      src: string;
+      style: Record<string, string>;
+      contentWindow: object;
+      setAttribute: jest.Mock;
+      addEventListener: jest.Mock;
+      remove: jest.Mock;
+    }> = [];
+    const doc = {
+      hidden: false,
+      addEventListener: jest.fn(),
+      createElement: (tag: string) => {
+        if (tag === 'iframe') {
+          const frame = {
+            src: '',
+            title: '',
+            className: '',
+            style: {} as Record<string, string>,
+            contentWindow: {},
+            setAttribute: jest.fn(),
+            addEventListener: jest.fn(),
+            remove: jest.fn(),
+          };
+          iframes.push(frame);
+          return frame;
+        }
+        return {
+          className: '',
+          isConnected: true,
+          style: {},
+          width: 0,
+          height: 0,
+          append: jest.fn(),
+          addEventListener: jest.fn(),
+          getContext: () => ({ clearRect: jest.fn(), drawImage: jest.fn() }),
+        };
+      },
+    };
+    let keepaliveResponse = { ok: true, renewed: 1 };
+    const fetchCalls: Array<{ url: string; init: unknown }> = [];
+    const fakeWin = {
+      addEventListener: (name: string, fn: (event: { source: unknown; data: unknown }) => void) => {
+        if (name === 'message') messageListeners.add(fn);
+      },
+      removeEventListener: (
+        name: string,
+        fn: (event: { source: unknown; data: unknown }) => void
+      ) => {
+        if (name === 'message') messageListeners.delete(fn);
+      },
+      setTimeout: jest.fn(() => ++timerId),
+      clearTimeout: jest.fn(),
+      setInterval: jest.fn((fn: () => void) => {
+        const id = ++timerId;
+        intervals.set(id, fn);
+        return id;
+      }),
+      clearInterval: jest.fn((id: number) => {
+        intervals.delete(id);
+      }),
+    };
+    let fakeNow = 1_700_000_000_000;
+    const factory = new Script('(' + createAnimationCards.toString() + ')').runInNewContext({
+      document: doc,
+      window: fakeWin,
+      Date: { now: () => fakeNow },
+      fetch: (url: string, init: unknown) => {
+        fetchCalls.push({ url, init });
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(keepaliveResponse),
+        });
+      },
+      Image: class {
+        onload?: () => void;
+        set src(_value: string) {
+          this.onload?.();
+        }
+      },
+      requestAnimationFrame: jest.fn(),
+      cancelAnimationFrame: jest.fn(),
+    });
+    const controller: ReturnType<typeof createAnimationCards> = factory(
+      (assetPath: string) =>
+        '/api/projects/proj_1/canvas-media?path=' + encodeURIComponent(assetPath)
+    );
+    const node = {
+      id: createId(),
+      type: 'animation' as const,
+      title: 'gallery',
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 400,
+      assetPath: 'assets/FoilCard/gallery/sheet.png',
+      frameSetInfo: {
+        fps: 12,
+        frameCount: 1,
+        width: 320,
+        height: 480,
+        columns: 1,
+        rows: 1,
+        interactivePreviewPath: 'assets/FoilCard/gallery/web/gallery_ui.html',
+        frames: [{ index: 0, time: 0, x: 0, y: 0, width: 320, height: 480 }],
+      },
+    };
+    const card = {
+      dataset: {} as Record<string, string>,
+      classList: { add: jest.fn() },
+      append: jest.fn(),
+    } as unknown as HTMLElement;
+    controller.beginRender([node]);
+    controller.render(card, node);
+    expect(iframes).toHaveLength(1);
+    expect(intervals.size).toBe(1);
+
+    // Mark first frame ready; message listener stays attached for session-expired recovery
+    for (const fn of [...messageListeners]) {
+      fn({ source: iframes[0].contentWindow, data: { type: 'maker-foil-preview-ready' } });
+    }
+    expect(iframes[0].style.opacity).toBe('1');
+
+    const flushMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+    // Keepalive heartbeat with active session does NOT reload iframe
+    for (const tick of [...intervals.values()]) tick();
+    await flushMicrotasks();
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0].url).toBe('/api/projects/proj_1/canvas-foil-preview/keepalive');
+    expect(iframes).toHaveLength(1);
+
+    // Keepalive returning renewed: 0 (e.g. after sleep) reloads iframe to mint a fresh session
+    keepaliveResponse = { ok: true, renewed: 0 };
+    for (const tick of [...intervals.values()]) tick();
+    await flushMicrotasks();
+    expect(iframes).toHaveLength(2);
+    expect(iframes[0].remove).toHaveBeenCalled();
+
+    // Child gallery reporting maker-foil-preview-session-expired reloads after cooldown
+    fakeNow += 20_000;
+    for (const fn of [...messageListeners]) {
+      fn({
+        source: iframes[1].contentWindow,
+        data: { type: 'maker-foil-preview-session-expired' },
+      });
+    }
+    expect(iframes).toHaveLength(3);
+    expect(iframes[1].remove).toHaveBeenCalled();
+
+    // Removing the node stops the keepalive interval cleanly
+    controller.beginRender([]);
+    expect(intervals.size).toBe(0);
+  });
+
   test('copies a saved result without linking its mutable frame metadata', () => {
     const document = emptyDocument();
     const source = {

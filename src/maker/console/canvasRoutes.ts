@@ -121,11 +121,31 @@ export function isValidFoilPreviewSession(projectKey: string, token: string): bo
   if (!/^[a-f0-9]{32}$/.test(token)) return false;
   const entry = foilPreviewSessions.get(token);
   if (!entry) return false;
-  if (entry.expiresAt <= Date.now()) {
+  const now = Date.now();
+  if (entry.expiresAt <= now) {
     foilPreviewSessions.delete(token);
     return false;
   }
-  return entry.projectKey === projectKey;
+  if (entry.projectKey !== projectKey) return false;
+  // Slide expiration forward on active authenticated preview reads.
+  entry.expiresAt = now + FOIL_PREVIEW_SESSION_TTL_MS;
+  return true;
+}
+
+function renewFoilPreviewSessions(projectKey: string): number {
+  const now = Date.now();
+  let renewed = 0;
+  for (const [token, entry] of foilPreviewSessions) {
+    if (entry.expiresAt <= now) {
+      foilPreviewSessions.delete(token);
+      continue;
+    }
+    if (entry.projectKey === projectKey) {
+      entry.expiresAt = now + FOIL_PREVIEW_SESSION_TTL_MS;
+      renewed += 1;
+    }
+  }
+  return renewed;
 }
 
 export async function handleCanvasProjectRoute(options: {
@@ -152,6 +172,21 @@ export async function handleCanvasProjectRoute(options: {
   const project = registry.resolve(key);
   const files = new MakerCanvasFiles(project.path);
   try {
+    if (suffix === 'canvas-foil-preview/keepalive' && method === 'POST') {
+      const renewed = renewFoilPreviewSessions(key);
+      const body = JSON.stringify({
+        ok: true,
+        renewed,
+        ttlMs: FOIL_PREVIEW_SESSION_TTL_MS,
+      });
+      response.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+      });
+      response.end(body);
+      return true;
+    }
     const foilPreview = suffix.match(
       /^canvas-foil-preview(?:-s\/([a-f0-9]{32}))?\/([A-Za-z0-9_-]{1,80})\/(web\/(?:index|entrance|gallery_ui|awakening|flying_cards_fx)\.html|textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm)))$/
     );
