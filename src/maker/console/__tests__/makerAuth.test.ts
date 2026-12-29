@@ -141,6 +141,56 @@ describe('ConsoleMakerAuthManager', () => {
     await manager.close();
   });
 
+  test('does not persist stale PAT when a cancelled session resolves response.text() late', async () => {
+    let resolveLateBody!: (text: string) => void;
+    let bodyReadStarted!: () => void;
+    const bodyReadPromise = new Promise<void>((resolve) => {
+      bodyReadStarted = resolve;
+    });
+    const fetchMock = jest.fn(async () => {
+      return {
+        ok: true,
+        status: 200,
+        text: () => {
+          bodyReadStarted();
+          return new Promise<string>((resolve) => {
+            resolveLateBody = resolve;
+          });
+        },
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const manager = new ConsoleMakerAuthManager({
+      fetchImpl: fetchMock,
+      pollIntervalMs: 500,
+      loginTimeoutMs: 5000,
+    });
+
+    manager.startLogin();
+    await bodyReadPromise;
+
+    // Cancel the in-flight session while response.text() is still pending
+    manager.cancelLogin();
+    expect(manager.getStatus().loginSession?.status).toBe('cancelled');
+
+    // Now the stale poll response body finally arrives with an authorized PAT
+    resolveLateBody(
+      JSON.stringify({
+        data: {
+          status: 'authorized',
+          pat: 'pat_from_cancelled_session',
+          expires_at: '2027-01-01T00:00:00Z',
+        },
+      })
+    );
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(loadPat()).toBeNull();
+    expect(manager.getStatus().authenticated).toBe(false);
+    expect(manager.getStatus().loginSession?.status).toBe('cancelled');
+    await manager.close();
+  });
+
   test('falls back read-only to default ~/.taptap-maker/pat.json when TAPTAP_MAKER_HOME is isolated outside test mode', () => {
     const fakeHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'maker-fake-homedir-')));
     try {

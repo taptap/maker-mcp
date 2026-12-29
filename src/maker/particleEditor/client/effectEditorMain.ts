@@ -943,23 +943,25 @@ async function encodeImageForTargetExt(file: File, targetExt: string): Promise<U
     }
     ctx.drawImage(bitmap, 0, 0);
     // Premultiply transparent pixels so straight-alpha PNGs work cleanly with official Maker shaders that sample `.r` masks.
-    let hadTransparentNonBlack = false;
+    // Re-encode whenever any pixel has alpha < 255 (even fully transparent pixels), because canvas drawImage clears alpha=0 RGB to 0
+    // whereas the raw input PNG may still store white RGB (255,255,255) under alpha=0.
+    let hasTransparency = false;
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const px = imgData.data;
     for (let i = 0; i < px.length; i += 4) {
       const a = px[i + 3];
       if (a < 255) {
-        if (px[i] > 0 || px[i + 1] > 0 || px[i + 2] > 0) hadTransparentNonBlack = true;
+        hasTransparency = true;
         const f = a / 255;
         px[i] = Math.round(px[i] * f);
         px[i + 1] = Math.round(px[i + 1] * f);
         px[i + 2] = Math.round(px[i + 2] * f);
       }
     }
-    if (sameFormat && !hadTransparentNonBlack) {
+    if (sameFormat && !hasTransparency) {
       return new Uint8Array(await file.arrayBuffer());
     }
-    if (hadTransparentNonBlack) {
+    if (hasTransparency) {
       ctx.putImageData(imgData, 0, 0);
     }
     const blob = await new Promise<Blob | null>((resolve) =>
@@ -2037,6 +2039,9 @@ async function executeSaveAs(): Promise<void> {
   const saveDocId = currentMeta.id;
   const saveVersion = editVersion;
   savingEffect = true;
+  if (window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-effect-editor:saving', saving: true }, window.location.origin);
+  }
   updateSaveSlugPreview();
   get('efx-save-status').textContent = '正在写入项目…';
   try {
@@ -2124,6 +2129,9 @@ async function executeSaveAs(): Promise<void> {
     get('efx-save-status').textContent = (err as Error).message;
   } finally {
     savingEffect = false;
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'maker-effect-editor:saving', saving: false }, window.location.origin);
+    }
     updateSaveSlugPreview();
   }
 }
@@ -2262,6 +2270,7 @@ get('efx-merge-confirm').onclick = () => {
     targetFiles: bundleFiles,
     sourceXml,
     sourceFiles: sourceMap,
+    sourceEntryPath: mergeSourceBundle.entry,
     emitterIndices: indices,
     prefix,
   });

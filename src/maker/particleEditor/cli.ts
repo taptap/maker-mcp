@@ -166,21 +166,28 @@ function resolveBundleRef(
 }
 
 function parseMaterialRefs(materialXml: string): { shader: string | null; textures: string[] } {
-  const stripped = materialXml.replace(/<!--[\s\S]*?-->/g, '');
-  const shaderMatch = stripped.match(/<surfaceshader\b[^>]*\bname\s*=\s*["']([^"']+)["']/i);
+  let shader: string | null = null;
   const textures: string[] = [];
   const seen = new Set<string>();
-  const tagRe = /<(surfacetexture|texture)\b[^>]*>/gi;
+  const tokenRe = /<!--[\s\S]*?-->|<(surfaceshader|surfacetexture|texture)\b[^>]*>/gi;
   let match: RegExpExecArray | null;
-  while ((match = tagRe.exec(stripped)) !== null) {
+  while ((match = tokenRe.exec(materialXml)) !== null) {
+    const tagName = match[1]?.toLowerCase();
+    if (!tagName) continue;
     const tagText = match[0];
-    const tagName = match[1].toLowerCase();
+    if (tagName === 'surfaceshader') {
+      if (!shader) {
+        const shaderMatch = tagText.match(/\bname\s*=\s*["']([^"']+)["']/i);
+        if (shaderMatch?.[1]) shader = shaderMatch[1].trim();
+      }
+      continue;
+    }
     const attrRe =
       tagName === 'surfacetexture'
         ? /\btexture\s*=\s*["']([^"']+)["']/i
         : /\bname\s*=\s*["']([^"']+)["']/i;
     const attrMatch = tagText.match(attrRe);
-    if (attrMatch && attrMatch[1]) {
+    if (attrMatch?.[1]) {
       const ref = attrMatch[1].trim();
       if (ref && !seen.has(ref)) {
         seen.add(ref);
@@ -188,7 +195,7 @@ function parseMaterialRefs(materialXml: string): { shader: string | null; textur
       }
     }
   }
-  return { shader: shaderMatch ? shaderMatch[1].trim() : null, textures };
+  return { shader, textures };
 }
 
 function inspectBundleResources(
@@ -1111,6 +1118,7 @@ export async function executeParticleCli(
       targetFiles: targetMap,
       sourceXml: sourceEntryBuf.toString('utf8'),
       sourceFiles: sourceMap,
+      sourceEntryPath: sourceBundle.entry,
       emitterIndices: sourceIndices,
       prefix,
       ...(entryDir && entryDir !== '.' ? { targetBaseDir: entryDir } : {}),

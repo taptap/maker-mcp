@@ -685,6 +685,15 @@ export function setEmitterLifetime(doc: CascadeDocument, index: number, value: n
   }
 }
 
+export function scaleEmitterLifetime(doc: CascadeDocument, index: number, factor: number): void {
+  const em = getEmitterNodes(doc)[index];
+  if (!em || !Number.isFinite(factor) || factor <= 0) return;
+  const lifeMod = findModule(em, ['Lifetime', 'Lifetime_Seeded']);
+  if (lifeMod) {
+    scaleDistNode(findChild(lifeMod, 'Lifetime'), factor, 0.02);
+  }
+}
+
 export function scaleEmitterSize(doc: CascadeDocument, index: number, factor: number): void {
   const em = getEmitterNodes(doc)[index];
   if (!em || !Number.isFinite(factor) || factor <= 0) return;
@@ -863,7 +872,6 @@ export function tintEmitterColor(
   const em = getEmitterNodes(doc)[index];
   if (!em) return;
   const s = Math.max(0, Math.min(1, strength));
-  const summary = summarizeEmitters(doc)[index];
   const mixColor = (r: number, g: number, b: number): [number, number, number] => {
     const lum = Math.max(0.25, Math.min(2.5, 0.299 * r + 0.587 * g + 0.114 * b));
     return [
@@ -872,6 +880,56 @@ export function tintEmitterColor(
       b * (1 - s) + targetRgb[2] * lum * s,
     ];
   };
+  // Mutate existing ColorOverLife curve points in place so interpMode / tangents / extra attrs stay intact.
+  const colLife = findModule(em, ['ColorOverLife']);
+  const colorNode = findChild(colLife, 'ColorOverLife');
+  if (colorNode) {
+    const type = getAttr(colorNode, 'type');
+    if (type === 'ConstantCurve') {
+      const pts = findChildren(colorNode, 'Point');
+      if (pts.length > 0) {
+        for (const pt of pts) {
+          const [r, g, b] = parseNums(getAttr(pt, 'outVal'), 3, [1, 1, 1]);
+          setAttr(pt, 'outVal', fmtVec(mixColor(r, g, b)));
+        }
+        return;
+      }
+    } else if (type === 'Constant') {
+      const [r, g, b] = parseNums(getAttr(colorNode, 'constant'), 3, [1, 1, 1]);
+      setAttr(colorNode, 'constant', fmtVec(mixColor(r, g, b)));
+      return;
+    } else if (type === 'Uniform') {
+      const minRaw = getAttr(colorNode, 'min');
+      const maxRaw = getAttr(colorNode, 'max');
+      if (minRaw) {
+        const [r, g, b] = parseNums(minRaw, 3, [1, 1, 1]);
+        setAttr(colorNode, 'min', fmtVec(mixColor(r, g, b)));
+      }
+      if (maxRaw) {
+        const [r, g, b] = parseNums(maxRaw, 3, [1, 1, 1]);
+        setAttr(colorNode, 'max', fmtVec(mixColor(r, g, b)));
+      }
+      if (minRaw || maxRaw) return;
+    } else if (type === 'UniformCurve') {
+      const pts = findChildren(colorNode, 'Point');
+      if (pts.length > 0) {
+        for (const pt of pts) {
+          const minRaw = getAttr(pt, 'min');
+          const maxRaw = getAttr(pt, 'max');
+          if (minRaw) {
+            const [r, g, b] = parseNums(minRaw, 3, [1, 1, 1]);
+            setAttr(pt, 'min', fmtVec(mixColor(r, g, b)));
+          }
+          if (maxRaw) {
+            const [r, g, b] = parseNums(maxRaw, 3, [1, 1, 1]);
+            setAttr(pt, 'max', fmtVec(mixColor(r, g, b)));
+          }
+        }
+        return;
+      }
+    }
+  }
+  const summary = summarizeEmitters(doc)[index];
   if (summary.colorPoints.length > 0) {
     const nextPts = summary.colorPoints.map((pt) => {
       const [r, g, b] = mixColor(pt.r, pt.g, pt.b);
@@ -914,9 +972,7 @@ export function applyGlobalAdjustments(
           em.bursts.map((b) => ({ ...b, time: b.time * options.durationFactor! }))
         );
       }
-      if (em.lifetime !== null) {
-        setEmitterLifetime(doc, em.index, em.lifetime * options.durationFactor);
-      }
+      scaleEmitterLifetime(doc, em.index, options.durationFactor);
     }
     if (options.tintRgb) {
       tintEmitterColor(doc, em.index, options.tintRgb, options.tintStrength ?? 0.85);
@@ -1033,6 +1089,7 @@ export function mergeEmittersFromBundle(input: {
   targetFiles: Map<string, Uint8Array>;
   sourceXml: string;
   sourceFiles: Map<string, Uint8Array>;
+  sourceEntryPath?: string;
   emitterIndices: number[];
   prefix: string;
   targetBaseDir?: string;
@@ -1043,6 +1100,7 @@ export function mergeEmittersFromBundle(input: {
     targetFiles,
     sourceXml,
     sourceFiles,
+    sourceEntryPath,
     emitterIndices,
     prefix,
     targetBaseDir,
@@ -1159,12 +1217,12 @@ export function mergeEmittersFromBundle(input: {
     const req = findChild(cloned, 'Required');
     const matRef = getAttr(req, 'material');
     if (req && matRef) {
-      setAttr(req, 'material', copyDependency(matRef));
+      setAttr(req, 'material', copyDependency(matRef, sourceEntryPath));
     }
     const mesh = findChild(cloned, 'TypeDataMesh');
     const meshRef = getAttr(mesh, 'mesh');
     if (mesh && meshRef) {
-      setAttr(mesh, 'mesh', copyDependency(meshRef));
+      setAttr(mesh, 'mesh', copyDependency(meshRef, sourceEntryPath));
     }
 
     targetDoc.root.children!.push(cloned);

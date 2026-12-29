@@ -2995,6 +2995,10 @@ function shutdownBlocked() {
     notify('请先保存 UI 编辑器的修改，并等待当前操作完成。','warning');
     return true;
   }
+  if (particleSession?.isDirty?.() || particleSession?.isBusy?.()) {
+    notify('请先保存粒子编辑器的修改，并等待当前操作完成。','warning');
+    return true;
+  }
   if (Array.from(canvasFrames.values()).some(frame => canvasUnsaved(frame) || canvasPending(frame))) {
     notify('请先保存画布修改，并等待素材导入完成。','warning');
     return true;
@@ -5230,7 +5234,7 @@ function renderUiEditor() {
 }
 function protectUiEditorUnload(event) {
   const editor = uiEditorState();
-  if (editor?.isDirty?.() || editor?.isBusy?.() || particleSession?.isDirty?.()) {
+  if (editor?.isDirty?.() || editor?.isBusy?.() || particleSession?.isDirty?.() || particleSession?.isBusy?.()) {
     event.preventDefault(); event.returnValue = '';
   }
 }

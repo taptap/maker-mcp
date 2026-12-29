@@ -242,6 +242,7 @@ export class ConsoleMakerAuthManager {
         const timeoutMs = Math.min(DEFAULT_SHORT_FETCH_TIMEOUT_MS, Math.max(1000, remaining));
         const timeout = setTimeout(() => requestController.abort(), timeoutMs);
         let response: Response;
+        let text: string;
         try {
           response = await this.fetchImpl(resultUrl, {
             method: 'GET',
@@ -249,14 +250,27 @@ export class ConsoleMakerAuthManager {
             headers: { Accept: 'application/json' },
             signal: requestController.signal,
           });
+          if (
+            session.controller.signal.aborted ||
+            session.status !== 'pending' ||
+            this.activeSession !== session
+          ) {
+            return;
+          }
+          text = await response.text();
         } finally {
           clearTimeout(timeout);
           session.controller.signal.removeEventListener('abort', onAbort);
         }
 
-        if (session.controller.signal.aborted || session.status !== 'pending') return;
+        if (
+          session.controller.signal.aborted ||
+          session.status !== 'pending' ||
+          this.activeSession !== session
+        ) {
+          return;
+        }
 
-        const text = await response.text();
         let json: unknown = {};
         if (text) {
           try {
@@ -284,6 +298,13 @@ export class ConsoleMakerAuthManager {
               session.status = 'error';
               session.error = '登录授权返回异常，请重试。';
               session.updatedAt = new Date().toISOString();
+              return;
+            }
+            if (
+              session.controller.signal.aborted ||
+              session.status !== 'pending' ||
+              this.activeSession !== session
+            ) {
               return;
             }
             savePatSecurely(outcome.token, outcome.expiresAt);

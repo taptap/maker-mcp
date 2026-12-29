@@ -310,4 +310,85 @@ void light() {
     expect(targetFiles.get('dup_fx/Glow.png')).toEqual(new Uint8Array([9, 9, 9]));
     expect(targetFiles.get('dup_fx_2/Glow.png')).toEqual(new Uint8Array([1, 2, 3]));
   });
+
+  test('tintEmitterColor preserves ColorOverLife Point interpMode attributes', () => {
+    const xml = `<?xml version="1.0"?>
+<ParticleSystem version="2">
+  <Emitter emitterName="Blink">
+    <Required material="Blink.material" emitterDuration="1.0" />
+    <Modules>
+      <Module type="ColorOverLife">
+        <ColorOverLife type="ConstantCurve">
+          <Point inVal="0" outVal="0.2 0.4 1.0" interpMode="Constant" />
+          <Point inVal="1" outVal="0.8 0.9 1.0" interpMode="CurveAuto" />
+        </ColorOverLife>
+      </Module>
+    </Modules>
+  </Emitter>
+</ParticleSystem>`;
+    const doc = parseCascadeDoc(xml);
+    applyGlobalAdjustments(doc, { tintRgb: [1, 0.2, 0.1], tintStrength: 0.85 });
+    const out = serializeCascadeDoc(doc);
+    expect(out).toContain('interpMode="Constant"');
+    expect(out).toContain('interpMode="CurveAuto"');
+  });
+
+  test('applyGlobalAdjustments scales UniformCurve Lifetime distributions', () => {
+    const xml = `<?xml version="1.0"?>
+<ParticleSystem version="2">
+  <Emitter emitterName="UniformLife">
+    <Required material="A.material" emitterDuration="1.0" />
+    <Modules>
+      <Module type="Lifetime">
+        <Lifetime type="UniformCurve">
+          <Point inVal="0" min="0.5" max="1.0" />
+          <Point inVal="1" min="1.0" max="2.0" />
+        </Lifetime>
+      </Module>
+    </Modules>
+  </Emitter>
+</ParticleSystem>`;
+    const doc = parseCascadeDoc(xml);
+    applyGlobalAdjustments(doc, { durationFactor: 2 });
+    const out = serializeCascadeDoc(doc);
+    expect(out).toContain('min="1" max="2"');
+    expect(out).toContain('min="2" max="4"');
+  });
+
+  test('mergeEmittersFromBundle resolves nested material and mesh refs relative to sourceEntryPath', () => {
+    const encoder = new TextEncoder();
+    const targetDoc = parseCascadeDoc(COMPLEX_CLOUD_XML);
+    const targetFiles = new Map<string, Uint8Array>();
+    const sourceXml = `<?xml version="1.0"?>
+<ParticleSystem version="2">
+  <Emitter emitterName="NestedMesh">
+    <Required material="Glow.material" emitterDuration="1.0" />
+    <TypeDataMesh mesh="Orb.mdl" />
+  </Emitter>
+</ParticleSystem>`;
+    const sourceFiles = new Map<string, Uint8Array>([
+      [
+        'fx/Glow.material',
+        encoder.encode('<material><surfacetexture name="t" texture="Glow.png"/></material>'),
+      ],
+      ['fx/Glow.png', new Uint8Array([7, 8, 9])],
+      ['fx/Orb.mdl', new Uint8Array([4, 5, 6])],
+    ]);
+    const res = mergeEmittersFromBundle({
+      targetDoc,
+      targetFiles,
+      sourceXml,
+      sourceFiles,
+      sourceEntryPath: 'fx/Foo.effect',
+      emitterIndices: [0],
+      prefix: 'nested',
+    });
+    expect(res.addedCount).toBe(1);
+    expect(targetFiles.has('nested/fx/Glow.material')).toBe(true);
+    expect(targetFiles.has('nested/fx/Glow.png')).toBe(true);
+    expect(targetFiles.has('nested/fx/Orb.mdl')).toBe(true);
+    const outXml = serializeCascadeDoc(targetDoc);
+    expect(outXml).toContain('material="nested/fx/Glow.material"');
+    expect(outXml).toContain('mesh="nested/fx/Orb.mdl"');
+  });
 });

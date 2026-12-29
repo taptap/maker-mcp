@@ -75,6 +75,10 @@ function cleanupParticles(){
   particleSession = null;
 }
 function leaveParticleEditor(reason){
+  if(particleSession?.isBusy?.()){
+    notify('粒子编辑器正在保存，请等待保存完成后再离开。','warning');
+    return false;
+  }
   if(!particleSession?.isDirty?.()) return true;
   return consoleConfirm({
     title: '放弃未保存的粒子修改？',
@@ -136,7 +140,7 @@ function renderParticles(effectPath, requestedTab){
   const query = new URLSearchParams();
   let mode='library', closed=false, searchTimer, sequence=0, requestId=0, active, frame, ready=false, pending, watchdog, failed=false;
   let lastPreviewBundle=null, lastPreviewItemId=null;
-  let effectEditorFrame=null, effectEditorReady=false, pendingEffectBundle=null, effectEditorDirty=false, effectEditorDocGen=0, effectEditorVersion=0, openEditorSeq=0;
+  let effectEditorFrame=null, effectEditorReady=false, pendingEffectBundle=null, effectEditorDirty=false, effectEditorSaving=false, effectEditorDocGen=0, effectEditorVersion=0, openEditorSeq=0;
   const veil=node('div','请选择一个粒子特效','fx-veil');
   stage.append(veil);
   let previewRequest, listRequest;
@@ -445,6 +449,8 @@ function renderParticles(effectPath, requestedTab){
         effectEditorDirty = Boolean(payload.dirty);
         if(typeof payload.docGeneration === 'number') effectEditorDocGen = payload.docGeneration;
         if(typeof payload.editVersion === 'number') effectEditorVersion = payload.editVersion;
+      }else if(payload?.type === 'maker-effect-editor:saving'){
+        effectEditorSaving = Boolean(payload.saving);
       }else if(payload?.type === 'maker-effect-editor:saved' && payload.path){
         announce('已保存项目粒子：' + payload.path);
       }else if(payload?.type === 'maker-effect-editor:view-project' && payload.path){
@@ -760,9 +766,10 @@ function renderParticles(effectPath, requestedTab){
     workspace,
     switchTab,
     isDirty(){ return effectEditorDirty; },
+    isBusy(){ return effectEditorSaving; },
     clearDirty(){ effectEditorDirty = false; },
     dispose(){
-      closed=true;effectEditorDirty=false;stopAuthPoll();listRequest?.abort();stopPreview();clearTimeout(searchTimer);
+      closed=true;effectEditorDirty=false;effectEditorSaving=false;stopAuthPoll();listRequest?.abort();stopPreview();clearTimeout(searchTimer);
       list.replaceChildren();
       window.removeEventListener('message',onMessage);
       frame?.remove();
