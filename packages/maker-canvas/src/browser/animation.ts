@@ -42,6 +42,8 @@ export function createAnimationCards(
     stage: HTMLElement;
     poster: HTMLCanvasElement;
     frame: HTMLIFrameElement | null;
+    cleanupFrame: (() => void) | null;
+    failed: boolean;
     visible: boolean;
     lastActive: number;
   };
@@ -63,6 +65,10 @@ export function createAnimationCards(
           schedule();
         });
   function releaseInteractiveFrame(entry: InteractiveEntry) {
+    if (entry.cleanupFrame) {
+      entry.cleanupFrame();
+      entry.cleanupFrame = null;
+    }
     if (!entry.frame) return;
     try {
       entry.frame.src = 'about:blank';
@@ -73,17 +79,40 @@ export function createAnimationCards(
     entry.frame = null;
   }
   function mountInteractiveFrame(entry: InteractiveEntry) {
-    if (entry.frame) return;
+    if (entry.frame || entry.failed) return;
     const frame = document.createElement('iframe');
     frame.className = 'animation-preview-frame';
     frame.title = (entry.title || '3D 炫卡') + ' · 3D 交互预览';
-    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    // Opaque-origin sandbox: blocks access to parent canvas DOM and console APIs.
+    frame.setAttribute('sandbox', 'allow-scripts');
     frame.style.opacity = '0';
-    const reveal = () => {
-      if (entry.frame === frame) frame.style.opacity = '1';
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      window.clearTimeout(timer);
     };
-    frame.addEventListener('load', reveal, { once: true });
-    window.setTimeout(reveal, 600);
+    const failToPoster = () => {
+      if (settled || entry.frame !== frame) return;
+      settled = true;
+      entry.failed = true;
+      releaseInteractiveFrame(entry);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (settled || entry.frame !== frame || event.source !== frame.contentWindow) return;
+      const type = event.data && typeof event.data === 'object' ? event.data.type : '';
+      if (type === 'maker-foil-preview-ready') {
+        settled = true;
+        cleanup();
+        entry.cleanupFrame = null;
+        frame.style.opacity = '1';
+      } else if (type === 'maker-foil-preview-error') {
+        failToPoster();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    const timer = window.setTimeout(failToPoster, 5000);
+    entry.cleanupFrame = cleanup;
+    frame.addEventListener('error', failToPoster, { once: true });
     frame.src = entry.src;
     entry.frame = frame;
     entry.stage.append(frame);
@@ -112,22 +141,26 @@ export function createAnimationCards(
       if (keepIds.has(entry.id)) mountInteractiveFrame(entry);
     }
   }
-  const interactiveObserver =
-    typeof IntersectionObserver === 'undefined'
-      ? undefined
-      : new IntersectionObserver(
-          (entries) => {
-            for (const item of entries) {
-              const id = interactiveObserved.get(item.target);
-              const entry = id && interactiveFrames.get(id);
-              if (!entry) continue;
-              entry.visible = item.isIntersecting;
-              if (item.isIntersecting) entry.lastActive = ++interactiveClock;
-            }
-            syncInteractivePool();
-          },
-          { rootMargin: '200px' }
-        );
+  let interactiveObserver: IntersectionObserver | undefined;
+  function getInteractiveObserver(): IntersectionObserver | undefined {
+    if (interactiveObserver || typeof IntersectionObserver === 'undefined') {
+      return interactiveObserver;
+    }
+    interactiveObserver = new IntersectionObserver(
+      (entries) => {
+        for (const item of entries) {
+          const id = interactiveObserved.get(item.target);
+          const entry = id && interactiveFrames.get(id);
+          if (!entry) continue;
+          entry.visible = item.isIntersecting;
+          if (item.isIntersecting) entry.lastActive = ++interactiveClock;
+        }
+        syncInteractivePool();
+      },
+      { rootMargin: '200px' }
+    );
+    return interactiveObserver;
+  }
   let request = 0;
   let generation = 0;
   // Host panel closed: stop the frame loop entirely (document.hidden stays false in an iframe the
@@ -211,7 +244,13 @@ export function createAnimationCards(
         : null;
       if (foilMatch && apiMatch) {
         card.dataset.interactiveCardKey =
-          (info.interactivePreviewPath || '') + '|' + (node.assetPath || '');
+          (info.interactivePreviewPath || '') +
+          '|' +
+          (node.assetPath || '') +
+          '|' +
+          (node.assetVersion || '') +
+          '|' +
+          url;
         const extraQuery = foilMatch[3] ? '&' + foilMatch[3] : '';
         const embedKey =
           apiMatch[1] + '|' + foilMatch[1] + '|' + foilMatch[2] + '|' + extraQuery + '|' + url;
@@ -261,6 +300,7 @@ export function createAnimationCards(
           };
           posterImg.src = f0.atlasPath ? mediaUrl(f0.atlasPath) : url;
           stage.append(poster);
+          const io = getInteractiveObserver();
           const nextEntry: InteractiveEntry = {
             id: node.id,
             key: embedKey,
@@ -269,7 +309,9 @@ export function createAnimationCards(
             stage,
             poster,
             frame: null,
-            visible: !interactiveObserver,
+            cleanupFrame: null,
+            failed: false,
+            visible: !io,
             lastActive: ++interactiveClock,
           };
           const promote = () => {
@@ -285,14 +327,14 @@ export function createAnimationCards(
           stage.addEventListener('mousedown', (event) => event.stopPropagation());
           cached = nextEntry;
           interactiveFrames.set(node.id, cached);
-          if (interactiveObserver) {
+          if (io) {
             interactiveObserved.set(stage, node.id);
-            interactiveObserver.observe(stage);
+            io.observe(stage);
           }
         }
         card.classList?.add?.('animation-autoplay', 'animation-interactive');
         card.append(cached.stage);
-        if (!interactiveObserver) syncInteractivePool();
+        if (!getInteractiveObserver()) syncInteractivePool();
         return;
       }
       const key = [
@@ -321,11 +363,10 @@ export function createAnimationCards(
       if (!entry || entry.key !== key || entry.failed) {
         const canvas = document.createElement('canvas');
         canvas.className = 'animation-preview checkerboard';
-        if (info.frames[0]) {
+        if (autoPlay && info.frames[0]) {
           const fw = info.frames[0].sourceWidth || info.frames[0].width;
           const fh = info.frames[0].sourceHeight || info.frames[0].height;
-          const limit = autoPlay ? 480 : 360;
-          const ratio = Math.min(1, limit / Math.max(1, fw, fh));
+          const ratio = Math.min(1, 480 / Math.max(1, fw, fh));
           canvas.width = Math.max(1, Math.round(fw * ratio));
           canvas.height = Math.max(1, Math.round(fh * ratio));
         } else {

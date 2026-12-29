@@ -647,6 +647,9 @@ async function load() {
   replay();
   render(start);
   window.__ready = true;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-ready' }, '*');
+  }
 }
 load();
 </script></body></html>

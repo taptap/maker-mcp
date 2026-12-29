@@ -133,22 +133,50 @@ export async function handleCanvasProjectRoute(options: {
       if (isHtml) {
         const htmlBytes = readFileSync(realTarget);
         const htmlText = htmlBytes.toString('utf8');
+        // Hash trusted, generated inline scripts without using an HTML filtering regexp.
         const scriptHashes: string[] = [];
-        const scriptRe = /<script>([\s\S]*?)<\/script>/g;
-        let match: RegExpExecArray | null;
-        while ((match = scriptRe.exec(htmlText)) !== null) {
-          scriptHashes.push(`'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`);
+        const lowerHtml = htmlText.toLowerCase();
+        let cursor = 0;
+        while (cursor < lowerHtml.length) {
+          const openStart = lowerHtml.indexOf('<script', cursor);
+          if (openStart < 0) break;
+          const afterTag = lowerHtml[openStart + 7];
+          if (
+            afterTag !== '>' &&
+            afterTag !== ' ' &&
+            afterTag !== '\t' &&
+            afterTag !== '\n' &&
+            afterTag !== '\r'
+          ) {
+            cursor = openStart + 7;
+            continue;
+          }
+          const openEnd = lowerHtml.indexOf('>', openStart + 7);
+          if (openEnd < 0) break;
+          const closeStart = lowerHtml.indexOf('</script', openEnd + 1);
+          if (closeStart < 0) break;
+          const closeEnd = lowerHtml.indexOf('>', closeStart + 8);
+          if (closeEnd < 0) break;
+          const scriptBody = htmlText.slice(openEnd + 1, closeStart);
+          scriptHashes.push(`'sha256-${createHash('sha256').update(scriptBody).digest('base64')}'`);
+          cursor = closeEnd + 1;
         }
+        const rawHost = typeof request.headers.host === 'string' ? request.headers.host : '';
+        const safeHost = /^[A-Za-z0-9.:-]{1,128}$/.test(rawHost) ? rawHost : '';
+        const scopedPreviewPrefix = safeHost
+          ? `http://${safeHost}/api/projects/${encodeURIComponent(project.key)}/canvas-foil-preview/`
+          : '';
         response.setHeader(
           'Content-Security-Policy',
           [
+            'sandbox allow-scripts',
             "default-src 'none'",
             `script-src ${scriptHashes.join(' ') || "'none'"}`,
             "style-src 'unsafe-inline'",
-            "img-src 'self' data: blob:",
-            "media-src 'self' blob:",
-            "connect-src 'self'",
-            "frame-src 'self'",
+            `img-src ${scopedPreviewPrefix ? scopedPreviewPrefix + ' ' : ''}data: blob:`,
+            `media-src ${scopedPreviewPrefix ? scopedPreviewPrefix + ' ' : ''}blob:`,
+            "connect-src 'none'",
+            `frame-src ${scopedPreviewPrefix || "'none'"}`,
             "base-uri 'none'",
             "form-action 'none'",
             "frame-ancestors 'self'",
@@ -168,16 +196,28 @@ export async function handleCanvasProjectRoute(options: {
       const isMp4 = foilPreview[2].endsWith('.mp4');
       const isWebm = foilPreview[2].endsWith('.webm');
       const contentType = isMp4 ? 'video/mp4' : isWebm ? 'video/webm' : 'image/png';
+      // Read-only textures/videos allow opaque-origin sandboxed WebGL2 preview iframes to sample them.
+      const mediaCorsHeaders = {
+        'Access-Control-Allow-Origin': '*',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+      };
       if (isMp4 || isWebm) {
         const rangeHeader = request.headers.range;
-        if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
-          const [rawStart, rawEnd] = rangeHeader.slice(6).split('-');
-          const start = rawStart ? Math.max(0, Number.parseInt(rawStart, 10) || 0) : 0;
-          const end = rawEnd
-            ? Math.min(size - 1, Number.parseInt(rawEnd, 10) || size - 1)
-            : size - 1;
-          if (start >= size || start > end) {
-            response.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        if (typeof rangeHeader === 'string' && rangeHeader.length > 0) {
+          const match = /^bytes=([0-9]*)-([0-9]*)$/.exec(rangeHeader);
+          const start = match?.[1] ? Number(match[1]) : Math.max(0, size - Number(match?.[2]));
+          const end = match?.[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+          if (
+            !match ||
+            (!match[1] && !match[2]) ||
+            (!match[1] && Number(match[2]) <= 0) ||
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            start >= size ||
+            end < start
+          ) {
+            response.writeHead(416, { 'Content-Range': `bytes */${size}`, ...mediaCorsHeaders });
             response.end();
             return true;
           }
@@ -188,7 +228,7 @@ export async function handleCanvasProjectRoute(options: {
             'Content-Length': end - start + 1,
             'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
-            'Cross-Origin-Resource-Policy': 'same-origin',
+            ...mediaCorsHeaders,
           });
           await pipeline(createReadStream(realTarget, { start, end }), response);
           return true;
@@ -199,7 +239,7 @@ export async function handleCanvasProjectRoute(options: {
           'Content-Length': size,
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
-          'Cross-Origin-Resource-Policy': 'same-origin',
+          ...mediaCorsHeaders,
         });
         await pipeline(createReadStream(realTarget), response);
         return true;
@@ -209,7 +249,7 @@ export async function handleCanvasProjectRoute(options: {
         'Content-Length': size,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
-        'Cross-Origin-Resource-Policy': 'same-origin',
+        ...mediaCorsHeaders,
       });
       await pipeline(createReadStream(realTarget), response);
       return true;

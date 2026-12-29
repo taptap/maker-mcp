@@ -1,7 +1,12 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { MakerCanvasFiles } from '../files.js';
+import { handleCanvasProjectRoute } from '../../console/canvasRoutes.js';
 import { emptyDocument } from '../model.js';
 import {
   createCanvasTemplateModel,
@@ -213,6 +218,169 @@ describe('official Card FX builtin canvas presets (category: 卡牌)', () => {
         delete firstInput.assetVersion;
         expect(isCanvasNodeStale(downstream, firstInput)).toBe(true);
       }
+    }
+  });
+
+  test('canvas-foil-preview enforces response-level sandbox CSP, uppercase script hashing, and RFC 9110 Range bytes', async () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maker-foil-route-'));
+    try {
+      const webDir = path.join(projectDir, 'assets', 'FoilCard', 'test_card', 'web');
+      const texDir = path.join(projectDir, 'assets', 'FoilCard', 'test_card', 'textures');
+      fs.mkdirSync(webDir, { recursive: true });
+      fs.mkdirSync(texDir, { recursive: true });
+
+      const scriptBody = 'window.__ready = true;';
+      const html = `<!doctype html><html><body><SCRIPT>${scriptBody}</SCRIPT></body></html>`;
+      fs.writeFileSync(path.join(webDir, 'index.html'), html, 'utf8');
+      const mp4Payload = Buffer.from('0123456789ABCDEF');
+      fs.writeFileSync(path.join(texDir, 'ult_video.mp4'), mp4Payload);
+
+      const invoke = async (suffix: string, headers: Record<string, string> = {}) => {
+        const chunks: Buffer[] = [];
+        let status = 0;
+        const outHeaders: Record<string, string> = {};
+        const res = new Writable({
+          write(chunk, _enc, cb) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            cb();
+          },
+        }) as unknown as http.ServerResponse;
+        res.setHeader = (name: string, value: string | number | readonly string[]) => {
+          outHeaders[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value);
+          return res;
+        };
+        res.writeHead = (code: number, hdrs?: http.OutgoingHttpHeaders) => {
+          status = code;
+          if (hdrs) {
+            for (const [k, v] of Object.entries(hdrs)) {
+              if (v !== undefined)
+                outHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
+            }
+          }
+          return res;
+        };
+        const req = {
+          method: 'GET',
+          headers: { host: '127.0.0.1:56994', ...headers },
+        } as unknown as http.IncomingMessage;
+        const handled = await handleCanvasProjectRoute({
+          key: 'proj_key_1',
+          registry: {
+            resolve: () => ({ key: 'proj_key_1', path: projectDir }),
+          } as unknown as Parameters<typeof handleCanvasProjectRoute>[0]['registry'],
+          suffix,
+          method: 'GET',
+          searchParams: new URLSearchParams(),
+          request: req,
+          response: res,
+        });
+        expect(handled).toBe(true);
+        return { status, headers: outHeaders, body: Buffer.concat(chunks) };
+      };
+
+      const htmlRes = await invoke('canvas-foil-preview/test_card/web/index.html');
+      expect(htmlRes.status).toBe(200);
+      const expectedHash = `'sha256-${createHash('sha256').update(scriptBody).digest('base64')}'`;
+      expect(htmlRes.headers['content-security-policy']).toContain('sandbox allow-scripts');
+      expect(htmlRes.headers['content-security-policy']).toContain("connect-src 'none'");
+      expect(htmlRes.headers['content-security-policy']).toContain(`script-src ${expectedHash}`);
+      expect(htmlRes.headers['content-security-policy']).toContain(
+        'http://127.0.0.1:56994/api/projects/proj_key_1/canvas-foil-preview/'
+      );
+
+      // bytes=0-0 must return exactly 1 byte, not the entire file
+      const r0 = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
+        range: 'bytes=0-0',
+      });
+      expect(r0.status).toBe(206);
+      expect(r0.headers['content-range']).toBe('bytes 0-0/16');
+      expect(r0.body.toString('utf8')).toBe('0');
+      expect(r0.headers['access-control-allow-origin']).toBe('*');
+
+      // Suffix range bytes=-5 must return the last 5 bytes
+      const rSuffix = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
+        range: 'bytes=-5',
+      });
+      expect(rSuffix.status).toBe(206);
+      expect(rSuffix.headers['content-range']).toBe('bytes 11-15/16');
+      expect(rSuffix.body.toString('utf8')).toBe('BCDEF');
+
+      // Invalid / out-of-range returns 416
+      const rBad = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
+        range: 'bytes=99-120',
+      });
+      expect(rBad.status).toBe(416);
+      expect(rBad.headers['content-range']).toBe('bytes */16');
+    } finally {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+
+  test('compile_luatween_cards runs standalone from arbitrary cwd, flattened WorkBuddy layout, and matches pure-js fallback', () => {
+    const repoRoot = process.cwd();
+    const skillDir = path.join(repoRoot, 'skills', 'maker-3d-foil-card-workflow');
+    const compiler = path.join(skillDir, 'scripts', 'compile_luatween_cards.mjs');
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'maker-luatween-'));
+    try {
+      const outFengari = path.join(tmpBase, 'out-fengari');
+      const outPureJs = path.join(tmpBase, 'out-pure-js');
+      // Run from tmpBase (NOT repoRoot) to verify zero cwd dependency
+      execFileSync(process.execPath, [compiler, '--out-dir', outFengari, '--count', '5'], {
+        cwd: tmpBase,
+        encoding: 'utf8',
+      });
+      execFileSync(
+        process.execPath,
+        [compiler, '--out-dir', outPureJs, '--count', '5', '--pure-js'],
+        { cwd: tmpBase, encoding: 'utf8' }
+      );
+
+      const a = JSON.parse(fs.readFileSync(path.join(outFengari, 'luatween_tracks.json'), 'utf8'));
+      const b = JSON.parse(fs.readFileSync(path.join(outPureJs, 'luatween_tracks.json'), 'utf8'));
+      expect(Object.keys(a.clips).sort()).toEqual(Object.keys(b.clips).sort());
+      for (const clipName of Object.keys(a.clips)) {
+        expect(a.clips[clipName].frames.length).toBe(b.clips[clipName].frames.length);
+        const lastIdx = a.clips[clipName].frames.length - 1;
+        for (const idx of [0, Math.floor(lastIdx / 2), lastIdx]) {
+          const sA = a.clips[clipName].frames[idx].state.card_0;
+          const sB = b.clips[clipName].frames[idx].state.card_0;
+          for (const prop of ['dx', 'dy', 'scale', 'rotation', 'opacity', 'scaleX']) {
+            expect(Math.abs(sA[prop] - sB[prop])).toBeLessThan(1e-4);
+          }
+        }
+      }
+
+      // Verify flattened WorkBuddy layout (all scripts + Lua + web templates in one flat root dir)
+      const flatSkill = path.join(tmpBase, 'flat-skill');
+      fs.mkdirSync(flatSkill, { recursive: true });
+      for (const rel of [
+        'scripts/compile_luatween_cards.mjs',
+        'scripts/build_card_gallery.py',
+        'assets/urhox/LuaTween.lua',
+        'assets/urhox/Motion.lua',
+        'assets/urhox/CardMotionRecipes.lua',
+        'assets/web/gallery_ui.html.tmpl',
+        'assets/web/flying_cards_fx.html.tmpl',
+      ]) {
+        fs.copyFileSync(path.join(skillDir, rel), path.join(flatSkill, path.basename(rel)));
+      }
+      const outFlat = path.join(tmpBase, 'out-flat');
+      execFileSync(
+        process.execPath,
+        [
+          path.join(flatSkill, 'compile_luatween_cards.mjs'),
+          '--out-dir',
+          outFlat,
+          '--count',
+          '3',
+          '--pure-js',
+        ],
+        { cwd: tmpBase, encoding: 'utf8' }
+      );
+      expect(fs.existsSync(path.join(outFlat, 'luatween_tracks.json'))).toBe(true);
+      expect(fs.existsSync(path.join(outFlat, 'urhox', 'scripts', 'LuaTween.lua'))).toBe(true);
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
     }
   });
 });

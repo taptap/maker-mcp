@@ -18,9 +18,20 @@ from PIL import Image, ImageDraw
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
-GALLERY_TMPL = SKILL_DIR / "assets/web/gallery_ui.html.tmpl"
-FLYING_FX_TMPL = SKILL_DIR / "assets/web/flying_cards_fx.html.tmpl"
-LUATWEEN_COMPILER = SCRIPT_DIR / "compile_luatween_cards.mjs"
+
+
+def _resolve_skill_file(rel_path: str) -> Path:
+    """Resolve bundled skill files across both repo layout and flattened WorkBuddy installs."""
+    name = Path(rel_path).name
+    for candidate in (SKILL_DIR / rel_path, SCRIPT_DIR / name, SKILL_DIR / name):
+        if candidate.exists():
+            return candidate
+    return SKILL_DIR / rel_path
+
+
+GALLERY_TMPL = _resolve_skill_file("assets/web/gallery_ui.html.tmpl")
+FLYING_FX_TMPL = _resolve_skill_file("assets/web/flying_cards_fx.html.tmpl")
+LUATWEEN_COMPILER = _resolve_skill_file("scripts/compile_luatween_cards.mjs")
 
 
 def compile_luatween(gallery_dir: Path, count: int) -> dict[str, Any]:

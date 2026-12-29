@@ -382,9 +382,18 @@ async function main() {
     writeFileSync(
       entry,
       readFileSync(entry, 'utf8')
-        .replaceAll('references/texture-contract-and-pipeline.md', 'texture-contract-and-pipeline.md')
-        .replaceAll('references/urhox-and-webgl2-shader-guide.md', 'urhox-and-webgl2-shader-guide.md')
+        .replaceAll(
+          'references/texture-contract-and-pipeline.md',
+          'texture-contract-and-pipeline.md'
+        )
+        .replaceAll(
+          'references/urhox-and-webgl2-shader-guide.md',
+          'urhox-and-webgl2-shader-guide.md'
+        )
         .replaceAll('scripts/build_foil_card.py', 'build_foil_card.py')
+        .replaceAll('scripts/build_card_gallery.py', 'build_card_gallery.py')
+        .replaceAll('scripts/compile_luatween_cards.mjs', 'compile_luatween_cards.mjs')
+        .replaceAll('scripts/render_gilded_backs.py', 'render_gilded_backs.py')
         .replaceAll('scripts/build_custom_template_zip.py', 'build_custom_template_zip.py')
     );
   }

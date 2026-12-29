@@ -1020,6 +1020,9 @@ window.__seekEntrance = (sec) => {
 
 Promise.all(texPromises).then(() => {
   window.__ready = true;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-ready' }, '*');
+  }
   seqStart = performance.now();
   function loop(now) {
     requestAnimationFrame(loop);

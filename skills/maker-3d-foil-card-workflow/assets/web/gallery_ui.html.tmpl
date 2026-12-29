@@ -383,6 +383,7 @@ function addFace(card, source, description) {
   function load() {
     face.textContent = '载入中…';
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.alt = description;
     img.draggable = false;
     const timer = setTimeout(fail, 15000);
@@ -486,7 +487,7 @@ function showViewer(id) {
   const frame = document.createElement('iframe');
   viewer = frame;
   frame.title = el(id).textContent;
-  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  frame.setAttribute('sandbox', 'allow-scripts');
   el(id).setAttribute('aria-pressed', 'true');
   el('message').textContent = '正在加载演出…';
   viewTimer = setTimeout(() => {
@@ -878,6 +879,9 @@ if (count) {
   dealTransition();
   animate(performance.now());
   window.__ready = true;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-ready' }, '*');
+  }
 } else {
   el('message').textContent = '还没有可展示的卡牌';
   document.querySelector('nav').style.display = 'none';

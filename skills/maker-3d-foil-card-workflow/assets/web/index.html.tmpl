@@ -1723,6 +1723,9 @@ window.__triggerUpgrade = (lvl, seekVal) => {
 
 Promise.all(texPromises).then(() => {
   window.__ready = !texFailed;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: texFailed ? 'maker-foil-preview-error' : 'maker-foil-preview-ready' }, '*');
+  }
   if (RECORD) {
     drawFrame();
     return;

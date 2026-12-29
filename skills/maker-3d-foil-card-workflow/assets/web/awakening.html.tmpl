@@ -494,6 +494,9 @@ async function init() {
   else if (keys.some((k) => sources[k] && !textures[k])) notice('部分辅助贴图加载失败，已使用常态贴图');
   draw(performance.now());
   window.__ready = true;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-ready' }, '*');
+  }
   if (CHROME_OFF && query.get('autoCycle') !== '0') {
     window.setInterval(() => {
       if (!document.hidden && !drag) awaken(0.5, 0.42);
@@ -501,6 +504,9 @@ async function init() {
   }
 }
 init().catch((err) => {
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-error' }, '*');
+  }
   message.textContent = err.message + ' ';
   const retry = document.createElement('button');
   retry.textContent = '重试';
