@@ -528,9 +528,12 @@ export class MakerCanvasFiles {
     const sourcePath = templateCoverSource(template, slot);
     if (!sourcePath) fail('模板没有此预览图片。', 404, 'NOT_FOUND');
     const animation = templateCoverAnimation(template, false, slot);
+    const hasDedicatedHdCover = Boolean(template.coverPreviews?.[slot]?.assetPath);
     const relative =
       '.maker/canvases/templates/' + id + '-cover-v5-' + slot + '-' + revision + '.png';
-    if (fs.existsSync(path.join(this.root, relative))) {
+    // Dedicated HD coverPreviews always serve their native sprite sheet so stale 128px
+    // client thumbnails can never degrade visual-effect templates into mosaic blocks.
+    if (!hasDedicatedHdCover && fs.existsSync(path.join(this.root, relative))) {
       const file = this.safeProjectFile(relative);
       if (fs.statSync(file).size > 10 * 1024 * 1024) fail('缩略图过大。', 413, 'STORAGE_LIMIT');
       return {
@@ -637,6 +640,39 @@ export class MakerCanvasFiles {
       !template.nodes.some((node) => node.id === input.coverNodeId)
     )
       fail('模板封面卡片不存在，请重新选择。', 400, 'INVALID_DOCUMENT');
+    let coverPreviews: CanvasWorkflowTemplate['coverPreviews'];
+    if (input.coverPreviews !== undefined) {
+      if (
+        !Array.isArray(input.coverPreviews) ||
+        input.coverPreviews.length === 0 ||
+        input.coverPreviews.length > 5
+      )
+        fail('模板多图封面数量无效。', 400, 'INVALID_DOCUMENT');
+      coverPreviews = input.coverPreviews.map((entry) => {
+        if (!entry || typeof entry !== 'object')
+          fail('模板多图封面配置无效。', 400, 'INVALID_DOCUMENT');
+        const label = text(entry.label, 24, '封面标签');
+        if (!label) fail('模板多图封面缺少标签。', 400, 'INVALID_DOCUMENT');
+        const hasNode = typeof entry.nodeId === 'string' && entry.nodeId.length > 0;
+        const hasAsset = typeof entry.assetPath === 'string' && entry.assetPath.length > 0;
+        if (hasNode === hasAsset)
+          fail('模板多图封面必须且只能绑定卡片或独立封面素材之一。', 400, 'INVALID_DOCUMENT');
+        if (hasNode) {
+          if (!template.nodes.some((node) => node.id === entry.nodeId))
+            fail('模板多图封面指向的卡片不存在。', 400, 'INVALID_DOCUMENT');
+          return { nodeId: entry.nodeId!, label };
+        }
+        if (!isLocalCanvasImagePath(entry.assetPath!))
+          fail('模板多图封面素材路径无效。', 400, 'INVALID_DOCUMENT');
+        const frameSetInfo =
+          entry.frameSetInfo === undefined ? undefined : this.parseFrameSetInfo(entry.frameSetInfo);
+        return {
+          assetPath: entry.assetPath!,
+          label,
+          ...(frameSetInfo ? { frameSetInfo } : {}),
+        };
+      });
+    }
     if (
       input.coverAssetPath !== undefined &&
       (typeof input.coverAssetPath !== 'string' || !isLocalCanvasImagePath(input.coverAssetPath))
@@ -652,6 +688,7 @@ export class MakerCanvasFiles {
       ...(description ? { description } : {}),
       ...(category ? { category } : {}),
       ...(input.coverNodeId ? { coverNodeId: input.coverNodeId } : {}),
+      ...(coverPreviews?.length ? { coverPreviews } : {}),
       ...(input.coverAssetPath ? { coverAssetPath: input.coverAssetPath } : {}),
       ...(input.modelExample === 'voxel' ? { modelExample: input.modelExample } : {}),
       ...(input.workflowOverview ? { workflowOverview: input.workflowOverview } : {}),
@@ -729,6 +766,10 @@ export class MakerCanvasFiles {
       fail('模板流程总图不可读。', 400, 'INVALID_IMAGE');
     if (template.coverAssetPath && !this.imageInfo(template.coverAssetPath))
       fail('模板封面图不可读。', 400, 'INVALID_IMAGE');
+    for (const preview of template.coverPreviews || []) {
+      if (preview.assetPath && !this.imageInfo(preview.assetPath))
+        fail('模板多图封面不可读。', 400, 'INVALID_IMAGE');
+    }
     const saved = { ...template, revision: revision + 1 };
     const bytes = Buffer.from(JSON.stringify(saved));
     if (bytes.length > CANVAS_JSON_LIMIT) fail('模板过大。', 413, 'STORAGE_LIMIT');
@@ -1918,12 +1959,44 @@ export class MakerCanvasFiles {
       fail('被替代的图片任务标识无效。', 400, 'INVALID_DOCUMENT');
     const settings = input.settings as Record<string, unknown> | undefined;
     const constraintText = settings?.assetConstraintText;
+    const rawBg = settings?.background as Record<string, unknown> | undefined;
     if (
       (settings !== undefined && (!settings || typeof settings !== 'object')) ||
       (constraintText !== undefined &&
-        (typeof constraintText !== 'string' || constraintText.length > 2000))
+        (typeof constraintText !== 'string' || constraintText.length > 2000)) ||
+      (rawBg !== undefined && (!rawBg || typeof rawBg !== 'object' || Array.isArray(rawBg)))
     )
       fail('画布设置无效。', 400, 'INVALID_DOCUMENT');
+    let background: { assetPath: string; opacity?: number; blur?: number } | undefined;
+    if (rawBg) {
+      const bgPath = rawBg.assetPath;
+      if (
+        typeof bgPath !== 'string' ||
+        !bgPath ||
+        bgPath.length > 500 ||
+        /[\\\0]/.test(bgPath) ||
+        (!isLocalCanvasImagePath(bgPath) && !RESOURCE_RELATIVE.test(bgPath))
+      )
+        fail('画布背景路径无效。', 400, 'INVALID_DOCUMENT');
+      const opacity =
+        rawBg.opacity === undefined
+          ? undefined
+          : numberIn(rawBg.opacity, 0.05, 1, '画布背景透明度');
+      const blur =
+        rawBg.blur === undefined ? undefined : numberIn(rawBg.blur, 0, 24, '画布背景模糊');
+      background = {
+        assetPath: bgPath,
+        ...(opacity === undefined ? {} : { opacity }),
+        ...(blur === undefined ? {} : { blur }),
+      };
+    }
+    const parsedSettings =
+      typeof constraintText === 'string' || background
+        ? {
+            ...(typeof constraintText === 'string' ? { assetConstraintText: constraintText } : {}),
+            ...(background ? { background } : {}),
+          }
+        : undefined;
     return {
       id,
       title: text(input.title, 80, '标题', '创作画布'),
@@ -1933,9 +2006,7 @@ export class MakerCanvasFiles {
       ...(Array.isArray(input.deletedGenerationIds) && input.deletedGenerationIds.length
         ? { deletedGenerationIds: [...new Set(input.deletedGenerationIds as string[])] }
         : {}),
-      ...(typeof constraintText === 'string'
-        ? { settings: { assetConstraintText: constraintText } }
-        : {}),
+      ...(parsedSettings ? { settings: parsedSettings } : {}),
       revision: numberIn(input.revision, 0, 1_000_000, 'revision'),
       ...(input.templateFlow === undefined
         ? {}
@@ -2711,6 +2782,13 @@ export class MakerCanvasFiles {
     ) {
       fail('帧集元数据与图集尺寸不匹配。', 400, 'INVALID_DOCUMENT');
     }
+    const interactivePreviewPath =
+      typeof info.interactivePreviewPath === 'string' &&
+      /^assets\/FoilCard\/[A-Za-z0-9_-]{1,80}\/web\/(index|entrance|gallery_ui|awakening|flying_cards_fx)\.html(?:\?[A-Za-z0-9_=&%-]{1,120})?$/.test(
+        info.interactivePreviewPath
+      )
+        ? info.interactivePreviewPath
+        : undefined;
     return {
       fps: numberIn(info.fps, 1, 30, '帧集帧率'),
       frameCount,
@@ -2720,6 +2798,7 @@ export class MakerCanvasFiles {
       rows: numberIn(info.rows, 1, 4096, '图集行数'),
       frames,
       ...(info.autoPlay === true ? { autoPlay: true } : {}),
+      ...(interactivePreviewPath ? { interactivePreviewPath } : {}),
     };
   }
 

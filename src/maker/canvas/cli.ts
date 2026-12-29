@@ -83,7 +83,9 @@ export async function runCanvasCli(
       : []),
     ...(['audio-generate', 'audio-separate'].includes(action) ? ['allow_paid'] : []),
     ...(action === 'inspect' ? ['saved', 'id'] : []),
-    ...(['import', 'fill-slot', 'replace-image', 'audio-import'].includes(action) ? ['file'] : []),
+    ...(['import', 'fill-slot', 'replace-image', 'set-background', 'audio-import'].includes(action)
+      ? ['file']
+      : []),
     ...(action === 'export' ? ['output_dir'] : []),
   ]);
   for (const key of Object.keys(options))
@@ -438,9 +440,14 @@ export async function runCanvasCli(
     allowPaid: options.allow_paid === true,
   });
   const replacesImage = action === 'replace-image' || action === 'fill-slot';
-  if (options.file !== undefined && action !== 'import' && !replacesImage)
-    throw new Error('--file 仅支持 import、fill-slot 或 replace-image。');
-  if (replacesImage && options.file !== undefined && 'assetPath' in command.input)
+  const setsBackground = action === 'set-background';
+  if (options.file !== undefined && action !== 'import' && !replacesImage && !setsBackground)
+    throw new Error('--file 仅支持 import、fill-slot、replace-image 或 set-background。');
+  if (
+    (replacesImage || setsBackground) &&
+    options.file !== undefined &&
+    'assetPath' in command.input
+  )
     throw new Error('--file 与 input.assetPath 不能同时使用，请只指定一个图片来源。');
   if (
     replacesImage &&
@@ -450,7 +457,7 @@ export async function runCanvasCli(
     throw new Error(
       action + ' 需要 --file 本地图片绝对路径，或 input.assetPath 已有画布图片路径。'
     );
-  if (action === 'import' || (replacesImage && options.file !== undefined)) {
+  if (action === 'import' || ((replacesImage || setsBackground) && options.file !== undefined)) {
     if (typeof options.file !== 'string')
       throw new Error(action + ' 需要 --file 本地素材绝对路径。');
     if (
@@ -462,14 +469,18 @@ export async function runCanvasCli(
           !(
             replacesImage
               ? ['id', 'prompt']
-              : ['title', 'prompt', 'sourceId', 'frameSetInfo', 'targetId']
+              : setsBackground
+                ? ['opacity', 'blur']
+                : ['title', 'prompt', 'sourceId', 'frameSetInfo', 'targetId']
           ).includes(key)
       )
     )
       throw new Error(
         replacesImage
           ? action + ' 使用 --file 时 input 只接受 id 和可选 prompt。'
-          : 'import input 支持 title、prompt、sourceId、frameSetInfo 或独立媒体的 targetId；素材由 --file 指定。'
+          : setsBackground
+            ? 'set-background 使用 --file 时 input 只接受可选 opacity 和 blur。'
+            : 'import input 支持 title、prompt、sourceId、frameSetInfo 或独立媒体的 targetId；素材由 --file 指定。'
       );
     if (
       'targetId' in input &&
@@ -516,7 +527,7 @@ export async function runCanvasCli(
         throw new Error('动画图集不能与视频、prompt 或 sourceId 混用。');
       command.input.frameSetInfo = validateImportedFrameSet(input.frameSetInfo);
     }
-    if (replacesImage && asset.kind !== 'image')
+    if ((replacesImage || setsBackground) && asset.kind !== 'image')
       throw new Error(action + ' 只接受 PNG、JPEG 或 WebP 图片。');
     if (asset.kind !== 'image' && ('prompt' in input || 'sourceId' in input))
       throw new Error('prompt、sourceId 只能用于导入图片。');
@@ -531,7 +542,9 @@ export async function runCanvasCli(
     const saved = (await response.json()) as { relativePath: string };
     command.input = {
       ...command.input,
-      ...(!replacesImage ? { title: command.input.title || asset.title, kind: asset.kind } : {}),
+      ...(!replacesImage && !setsBackground
+        ? { title: command.input.title || asset.title, kind: asset.kind }
+        : {}),
       assetPath: saved.relativePath,
     };
   }

@@ -16,12 +16,18 @@ const invalid = (message: string): never => {
 };
 
 export function templateAssetPaths(
-  template: Pick<CanvasWorkflowTemplate, 'nodes' | 'workflowOverview' | 'coverAssetPath'>
+  template: Pick<
+    CanvasWorkflowTemplate,
+    'nodes' | 'workflowOverview' | 'coverAssetPath' | 'coverPreviews'
+  >
 ): string[] {
   return [
     ...new Set([
       ...(template.workflowOverview ? [template.workflowOverview] : []),
       ...(template.coverAssetPath ? [template.coverAssetPath] : []),
+      ...(template.coverPreviews || []).flatMap((preview) =>
+        preview.assetPath ? [preview.assetPath] : []
+      ),
       ...template.nodes.flatMap((node) => [
         ...(node.assetPath ? [node.assetPath] : []),
         ...(node.voiceInfo?.avatarAssetPath ? [node.voiceInfo.avatarAssetPath] : []),
@@ -45,6 +51,9 @@ export function remapTemplateAssets(
 ): void {
   if (template.workflowOverview) template.workflowOverview = paths.get(template.workflowOverview)!;
   if (template.coverAssetPath) template.coverAssetPath = paths.get(template.coverAssetPath)!;
+  for (const preview of template.coverPreviews || []) {
+    if (preview.assetPath) preview.assetPath = paths.get(preview.assetPath)!;
+  }
   const before = new Map(
     template.nodes.map((node) => [node.id, snapshotCanvasSource(node)?.version])
   );

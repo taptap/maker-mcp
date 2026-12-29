@@ -128,6 +128,8 @@ export function createCanvasWorkspace(options: {
     'delete-selected',
     'refresh-media',
     'export-canvas',
+    'set-canvas-bg',
+    'clear-canvas-bg',
   ]) {
     more.panel.append(document.getElementById(id)!);
   }

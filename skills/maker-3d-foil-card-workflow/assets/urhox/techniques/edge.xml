@@ -1,0 +1,3 @@
+<technique vs="FoilEdge" ps="FoilEdge">
+  <pass name="base" />
+</technique>

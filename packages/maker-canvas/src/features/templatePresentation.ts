@@ -2,6 +2,7 @@ export const templateCategories = [
   '全部',
   '道具与种植',
   '角色与动画',
+  '卡牌',
   'UI 设计',
   '3D 模型',
   '音频与配音',
@@ -12,13 +13,15 @@ export function templatePresentation(id: string) {
   const number = Number(id.slice(-3));
   const category = [5, 6, 9].includes(number)
     ? '道具与种植'
-    : [7, 10, 15].includes(number)
-      ? 'UI 设计'
-      : [4, 28, 29].includes(number)
-        ? '3D 模型'
-        : [31, 32, 33, 34, 35].includes(number)
-          ? '音频与配音'
-          : '角色与动画';
+    : [36, 37, 38, 39, 40, 41, 42, 43].includes(number)
+      ? '卡牌'
+      : [7, 10, 15].includes(number)
+        ? 'UI 设计'
+        : [4, 28, 29].includes(number)
+          ? '3D 模型'
+          : [31, 32, 33, 34, 35].includes(number)
+            ? '音频与配音'
+            : '角色与动画';
   const previews: Record<
     number,
     Array<

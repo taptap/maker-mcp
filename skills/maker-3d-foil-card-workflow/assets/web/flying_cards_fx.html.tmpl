@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{FX_TITLE}}</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #050610;
+  color: #f2dfbd;
+  font: 13px system-ui;
+}
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+  cursor: pointer;
+}
+nav,
+#status,
+h1 {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  white-space: nowrap;
+}
+h1 {
+  top: 3%;
+  font: normal 16px serif;
+  letter-spacing: 0.2em;
+  pointer-events: none;
+  text-shadow: 0 2px 8px black;
+}
+nav {
+  bottom: 2%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #0b0b15df;
+  border: 1px solid #ffe3b344;
+  padding: 4px;
+  border-radius: 32px;
+}
+button {
+  font: inherit;
+  padding: 7px 15px;
+  color: inherit;
+  border: none;
+  cursor: pointer;
+  background: #fff1;
+  border-radius: 20px;
+}
+button[aria-pressed='true'],
+button:hover,
+#trigger {
+  color: #281809;
+  background: linear-gradient(115deg, #fff2ce, #daaf70);
+}
+#status {
+  top: 6%;
+  width: max-content;
+  max-width: 94vw;
+  white-space: normal;
+  text-align: center;
+  border-radius: 22px;
+  background: #0a0813ea;
+  box-shadow: 0 0 18px #f7c78e22;
+  padding: 7px 14px;
+  font-size: clamp(10px, 3.5vw, 13px);
+  border: 1px solid #f2d5a744;
+  pointer-events: none;
+}
+#status:empty,
+.embed h1 {
+  display: none;
+}
+#status button {
+  pointer-events: auto;
+}
+.embed nav {
+  bottom: 5px;
+}
+@media (max-width: 520px) {
+  nav {
+    gap: 2px;
+    font-size: clamp(8px, 3.2vw, 12px);
+    padding: 3px;
+  }
+  button {
+    padding: 6px 1.65vw;
+  }
+}
+.embed nav {
+  font-size: clamp(8px, 3.2vw, 12px);
+  padding: 3px;
+}
+.embed button {
+  padding: 5px min(1.6vw, 10px);
+}
+.no-chrome nav, .no-chrome h1, .no-chrome #message { display: none !important; }
+</style></head><body>
+<canvas id="stage"></canvas><h1>{{FX_TITLE}}</h1>
+<div id="status" role="status">正在加载卡牌…</div>
+<nav aria-label="飞牌构图"><button data-mode="burst">中心星爆</button><button data-mode="sweep" title="斜向拖尾转场">斜向转场</button><button data-mode="orbit" title="环形氛围漂浮">环形漂浮</button><button id="play">▶ 重播</button></nav>
+<script>
+'use strict';
+const el = (id) => document.getElementById(id),
+  canvas = el('stage'),
+  message = el('status');
+const query = new URLSearchParams(location.search),
+  EMBED = query.get('embed') === '1';
+const CHROME_OFF = query.get('chrome') === '0';
+if (EMBED) document.body.classList.add('embed');
+if (CHROME_OFF) document.body.classList.add('no-chrome');
+window.__ready = false;
+function notice(text) {
+  message.textContent = text;
+  message.getAnimations().forEach((a) => a.cancel());
+  message.animate(
+    [
+      { opacity: 0, translate: '0 -12px' },
+      { opacity: 1, translate: '0 0', offset: 0.13 },
+      { opacity: 1, offset: 0.76 },
+      { opacity: 0, translate: '0 -8px' },
+    ],
+    { duration: 1800, fill: 'forwards' },
+  );
+}
+function imageFrom(source) {
+  if (!source) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timeout = setTimeout(() => resolve(null), 15000);
+    function done(value) {
+      clearTimeout(timeout);
+      resolve(value);
+    }
+    img.addEventListener('load', () => done(img), { once: true });
+    img.addEventListener('error', () => done(null), { once: true });
+    img.src = source;
+  });
+}
+
+const cards = {{FX_CARDS_JSON}};
+const LUATWEEN_TRACKS = {{LUATWEEN_TRACKS_JSON}};
+window.__LUATWEEN_ENGINE__ = 'LuaTween.lua';
+function sampleLuatween(name, seconds, nodeId) {
+  const clip = LUATWEEN_TRACKS?.clips?.[name];
+  if (!clip || !clip.frames?.length) return null;
+  const frames = clip.frames;
+  const t = Math.max(0, Math.min(Number(clip.duration) || 0, seconds));
+  let lo = 0;
+  while (lo + 1 < frames.length && frames[lo + 1].time <= t) lo += 1;
+  const hi = Math.min(frames.length - 1, lo + 1);
+  const a = frames[lo], b = frames[hi], span = Math.max(1e-6, b.time - a.time);
+  const mix = Math.max(0, Math.min(1, (t - a.time) / span));
+  const pa = a.state?.[nodeId], pb = b.state?.[nodeId];
+  if (!pa || !pb) return null;
+  const pose = {};
+  for (const key of ['dx', 'dy', 'scale', 'scaleX', 'rotation', 'opacity']) pose[key] = pa[key] + (pb[key] - pa[key]) * mix;
+  return pose;
+}
+const ctx = canvas.getContext('2d', { alpha: false }),
+  tau = Math.PI * 2;
+const clamp = (x) => Math.min(1, Math.max(0, x)),
+  fract = (x) => x - Math.floor(x);
+const random = (i) => fract(Math.sin(i * 174.573 + 42.53) * 19873.912);
+const cyan = '#8ddfff',
+  gold = '#ffd893';
+let w,
+  h,
+  s,
+  dpr,
+  start = 0,
+  last = -Infinity,
+  preset = 'burst',
+  mouseX = 0,
+  mouseY = 0,
+  lookX = 0,
+  lookY = 0;
+let impulse = null,
+  deck = [];
+function resize() {
+  w = Math.max(1, innerWidth);
+  h = Math.max(1, innerHeight);
+  s = Math.min(w, h);
+  dpr = Math.min(devicePixelRatio, EMBED ? 1.5 : 2);
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+}
+window.addEventListener('resize', resize);
+resize();
+function surface(width, height) {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  return c;
+}
+function classic(c, index, back) {
+  const suit = '♠♥♣♦'[index % 4],
+    value = 1 + (index % 9);
+  const ink = index % 2 ? '#b51134' : '#111427';
+  c.fillStyle = '#fffaf0';
+  c.fillRect(0, 0, 200, 300);
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  if (back) {
+    c.fillStyle = ['#172d5a', '#5a1028', '#15204a'][index % 3];
+    c.fillRect(6, 6, 188, 288);
+    c.strokeStyle = '#efcf87';
+    c.lineWidth = 2;
+    c.strokeRect(13, 13, 174, 274);
+    c.strokeRect(18, 18, 164, 264);
+    for (let i = 0; i < 9; i++)
+      for (let j = 0; j < 14; j++) {
+        c.fillStyle = (i + j) % 2 ? '#ffdf8a91' : '#bde5ff38';
+        c.fillRect(26 + i * 18, 29 + j * 18, 4, 4);
+      }
+    c.translate(100, 150);
+    for (let i = 0; i < 12; i++) {
+      c.rotate(tau / 12);
+      c.strokeRect(-42, -42, 84, 84);
+    }
+    c.fillStyle = '#f8dda5';
+    c.font = '64px serif';
+    c.fillText('✦', 0, 0);
+    return;
+  }
+  c.fillStyle = ink;
+  for (let i = 0; i < 2; i++) {
+    c.font = 'bold 33px Georgia';
+    c.fillText(value === 1 ? 'A' : value, 22, 25);
+    c.font = '29px serif';
+    c.fillText(suit, 22, 57);
+    c.translate(200, 300);
+    c.rotate(Math.PI);
+  }
+  const pairs = Math.floor(value / 2);
+  c.font = (value === 1 ? 96 : 44) + 'px serif';
+  for (let i = 0; i < pairs; i++) {
+    const y = pairs === 1 ? 75 : pairs === 3 && i === 2 ? 150 : 58 + Math.floor(i / 2) * 64,
+      x = pairs === 1 ? 100 : 65 + 70 * (i % 2);
+    c.fillText(suit, x, y);
+    c.save();
+    c.translate(200 - x, 300 - y);
+    c.rotate(Math.PI);
+    c.fillText(suit, 0, 0);
+    c.restore();
+  }
+  if (value % 2) c.fillText(suit, 100, 150);
+}
+function makeFace(img, index, back) {
+  const face = surface(200, 300),
+    c = face.getContext('2d');
+  c.save();
+  c.beginPath();
+  c.roundRect(0, 0, 200, 300, 11);
+  c.clip();
+  if (img) c.drawImage(img, 0, 0, 200, 300);
+  else classic(c, index, back);
+  c.restore();
+  const dim = surface(54, 81),
+    b = dim.getContext('2d');
+  b.filter = 'blur(.65px) brightness(.62)';
+  b.drawImage(face, 0, 0, 54, 81);
+  return { face, dim };
+}
+function glow(x, y, r, color, alpha = 1, ratio = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, ratio);
+  ctx.globalAlpha *= clamp(alpha);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+  g.addColorStop(0, color);
+  g.addColorStop(0.36, color + '56');
+  g.addColorStop(1, color + '00');
+  ctx.fillStyle = g;
+  ctx.fillRect(-r, -r, r * 2, r * 2);
+  ctx.restore();
+}
+function star(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x - r, y);
+  for (let i = 1; i < 8; i++) {
+    const a = (i * tau) / 8 + Math.PI,
+      l = i % 2 ? 0.12 * r : r;
+    ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+function orb(x, y, r) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, '#090d2c00');
+  g.addColorStop(0.77, '#5eb2ff15');
+  g.addColorStop(0.95, '#cb86ff68');
+  g.addColorStop(1, '#94edffb0');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, tau);
+  ctx.fill();
+  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = '#dbfbff';
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.79, 3.65, 4.53);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffbd99';
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.91, 0.68, 1.92);
+  ctx.stroke();
+}
+function ribbon(path, color, alpha, wide = 1) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [width, opacity] of [
+    [16, 0.047],
+    [6, 0.12],
+    [1.25, 0.84],
+  ]) {
+    ctx.lineWidth = width * wide;
+    ctx.globalAlpha = clamp(alpha * opacity);
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+function sweep(u, offset) {
+  return [
+    w * (u * 1.38 - 0.19) + 0.058 * s * Math.sin(tau * u),
+    h * (1.15 - 1.3 * u) + s * (0.143 * Math.sin(tau * (u - 0.5)) + offset),
+  ];
+}
+function orbit(a, r = 1) {
+  const x = 0.39 * w * r * Math.cos(a),
+    z = Math.sin(a);
+  return [
+    w * 0.5 + x + lookX * z * s * 0.023,
+    h * 0.48 + h * 0.252 * r * z - 0.265 * x * Math.min(1, (1.6 * h) / w) + lookY * z * s * 0.034,
+    z,
+  ];
+}
+function arcs(t, front) {
+  for (let j = 0; j < 5; j++) {
+    const color = j % 3 === 0 ? gold : cyan,
+      path = new Path2D();
+    for (let i = 0; i <= 70; i++) {
+      const u = i / 70;
+      const point =
+        preset === 'orbit'
+          ? orbit((u + (front ? 0 : 1)) * Math.PI, 1 + (j - 2) * 0.035 + 0.024 * Math.sin(3 * t + 8 * u + j))
+          : sweep(u, 0.028 * (j - 2) + 0.035 * Math.sin(10 * u - 3 * t + j));
+      path.lineTo(...point.slice(0, 2));
+    }
+    ribbon(path, color, (front ? 0.34 : 0.48) + 0.17 * Math.sin(t * 3 + j), j === 1 ? 1.3 : 0.63);
+    const phase = fract(t * 0.33 + j * 0.31);
+    const [x, y] = preset === 'orbit' ? orbit((phase + (front ? 0 : 1)) * Math.PI) : sweep(phase, 0);
+    glow(x, y, 0.055 * s, color, 0.65);
+    star(x, y, 7, '#ffffff');
+  }
+}
+function anchor(t) {
+  const x = w * 0.5,
+    y = h * 0.48;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  if (preset === 'burst') {
+    const phase = t % 4.8;
+    for (let i = 0; i < 4; i++) {
+      const u = fract(phase * 0.67 + i * 0.25),
+        r = u * 0.45 * s;
+      const p = new Path2D();
+      p.ellipse(x, h * 0.824, r, r * 0.108, 0, 0, tau);
+      ribbon(p, i === 2 ? gold : cyan, (1 - u) * 0.8);
+    }
+    glow(x, h * 0.824, 0.38 * s, cyan, 0.95, 0.075);
+    glow(x, y, s * 0.34, cyan, 0.43 + Math.exp(-phase * 3));
+    for (let i = 0; i < 40; i++) {
+      const a = tau * random(i),
+        len = s * (0.03 + 0.54 * random(i + 24)) * (1 - Math.exp(-phase * 4));
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(a);
+      ctx.fillStyle = i % 4 ? cyan : gold;
+      ctx.globalAlpha = 0.26 * Math.exp(-phase * 0.71);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(len, 1);
+      ctx.lineTo(len * 0.35, 3);
+      ctx.fill();
+      ctx.restore();
+    }
+    star(x, y, 0.075 * s, '#fff4d0');
+  } else if (preset === 'orbit') {
+    glow(x, y, s * 0.29, cyan, 0.44);
+    ctx.translate(x, y);
+    ctx.rotate(0.2 * t);
+    ctx.strokeStyle = gold;
+    ctx.lineWidth = 0.95;
+    for (const r of [0.104, 0.113, 0.141]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, s * r, 0, tau);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 48; i++) {
+      ctx.rotate(tau / 48);
+      ctx.fillStyle = gold;
+      ctx.fillRect(0.115 * s, 0, s * (i % 4 ? 0.009 : 0.023), 1);
+    }
+    for (let i = 0; i < 2; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeRect(-s * 0.062, -s * 0.062, s * 0.124, s * 0.124);
+    }
+    star(0, 0, 0.076 * s, '#fbe4a7');
+    ctx.rotate(-0.2 * t);
+    star(0, 0, 0.046 * s, '#ffffff');
+  }
+  ctx.restore();
+}
+const seeds = Array.from({ length: 44 }, (_, i) => ({
+  i,
+  a: i * 2.39996,
+  j: random(i),
+  k: random(100 + i),
+  z: random(44 + i) * 2 - 1,
+}));
+function project(p, t, kick) {
+  const { i, a, j, k } = p;
+  let x,
+    y,
+    z = p.z,
+    alpha = 1,
+    spin = t,
+    angle = a;
+  if (preset === 'burst') {
+    const age = (t % 4.8) - j * 0.39;
+    const radius = age < 0 ? 0 : (0.108 + 0.295 * k) * (1 - Math.exp(-age * 3.3)) + 0.017 * age;
+    angle = a + 0.1 * age;
+    x = w * (0.5 + radius * Math.cos(angle));
+    y = h * (0.48 + 0.94 * radius * Math.sin(angle) + 0.007 * age * age);
+    alpha = clamp(age * 6) * clamp((4.8 - (t % 4.8)) * 2.4);
+    spin = age + 0.62 * (1 - Math.exp(-age * 3));
+  } else if (preset === 'sweep') {
+    const u = fract(t * 0.29 - i / seeds.length);
+    [x, y] = sweep(u, (j - 0.5) * 0.32);
+    alpha = clamp(Math.min(u, 1 - u) * 9);
+  } else {
+    angle = t * 0.51 + (i * tau) / seeds.length;
+    [x, y, z] = orbit(angle, 0.8 + 0.39 * j);
+    y += s * (k - 0.5) * 0.15;
+    z = z * 0.87 + 0.13 * p.z;
+    alpha = clamp(t * 2.5);
+  }
+  x += lookX * s * z * 0.055;
+  y += lookY * s * z * 0.055;
+  if (kick > 0) {
+    const dir = Math.atan2(y - impulse.y, x - impulse.x);
+    x += Math.cos(dir) * kick * s * 0.23;
+    y += Math.sin(dir) * kick * s * 0.23;
+  }
+  const height = (s * (0.076 + 0.091 * j)) / (1 - 0.41 * z);
+  const clipName = preset === 'burst' ? 'starburst' : preset === 'sweep' ? 'diagonal_sweep' : 'orbital_ring';
+  const motion = sampleLuatween(clipName, t % (clipName === 'starburst' ? 2.4 : clipName === 'diagonal_sweep' ? 2.8 : 3.6), 'card_' + i);
+  if (motion) {
+    x += motion.dx * 0.30;
+    y += motion.dy * 0.30;
+    alpha *= motion.opacity;
+    spin += motion.rotation * 0.012;
+  }
+  return {
+    x,
+    y,
+    z,
+    height: height * (motion?.scale || 1),
+    alpha,
+    i,
+    roll: a + spin * (k - 0.5) * 2.6 + kick + ((motion?.rotation || 0) * Math.PI) / 180,
+    yaw: a + spin * (0.65 + j) + kick * 2 + ((motion?.scaleX || 1) - 1) * 0.35,
+    pitch: 0.78 * Math.sin(a + spin),
+    angle,
+  };
+}
+// Project a flexible sheet as short strips. Each strip chooses the visible side
+// from its tangent, so a curl can expose both printed faces at once.
+function sheet(p) {
+  const { x, y, z, height, i, roll, yaw, pitch, alpha } = p;
+  if (x < -height || x > w + height || y < -height || y > h + height || alpha <= 0) return;
+  const sheet = deck[i % deck.length];
+  const cy = Math.cos(yaw),
+    sy = Math.sin(yaw),
+    cx = Math.cos(pitch),
+    sx = Math.sin(pitch);
+  const bend = 0.13 * Math.sin(roll + pitch);
+  const steps = height > 70 ? 10 : 5;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(roll);
+  for (let n = 0; n < steps; n++) {
+    const v = n / steps - 0.5,
+      mid = v + 0.5 / steps;
+    const slope = -8 * mid * bend;
+    const tx = cy,
+      ty = sx * sy,
+      dx = slope * sy,
+      dy = cx - sx * cy * slope;
+    const det = tx * dy - ty * dx;
+    const depth = bend * (1 - 4 * v * v);
+    const { face, dim } = det >= 0 ? sheet.front : sheet.back;
+    const img = z < -0.35 ? dim : face;
+    const a = (height * 0.667) / img.width,
+      b = height / img.height;
+    ctx.save();
+    ctx.transform(tx * a, ty * a, dx * b, dy * b, sy * depth * height, (v * cx - sx * cy * depth) * height);
+    if (det < 0) ctx.scale(-1, 1);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(
+      img,
+      0,
+      (img.height * n) / steps,
+      img.width,
+      img.height / steps,
+      -img.width * 0.5,
+      0,
+      img.width,
+      img.height / steps + 0.52 / b,
+    );
+    ctx.fillStyle = 'rgba(3,7,22,' + (0.25 * (1 - Math.abs(det)) + 0.1 * (1 - z)) + ')';
+    ctx.fillRect(-img.width * 0.5, 0, img.width, img.height / steps);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function render(now) {
+  requestAnimationFrame(render);
+  if (EMBED && now - last < 32) return;
+  last = EMBED && Number.isFinite(last) ? now - ((now - last) % 32) : now;
+  const t = Math.max(0, (now - start) * 0.001);
+  lookX += (mouseX - lookX) * 0.13;
+  lookY += (mouseY - lookY) * 0.13;
+  const age = impulse ? (now - impulse.at) / 1000 : 5,
+    kick = age >= 0 && age < 1 ? Math.sin(Math.PI * age) * (1 - age) * 2 : 0;
+  ctx.fillStyle = '#030510';
+  ctx.fillRect(0, 0, w, h);
+  glow(w * 0.5, h * 0.48, 0.62 * Math.max(w, h), '#163667', 0.62, 0.83);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 184; i++) {
+    const a = fract(i * 0.618 + 0.007 * t),
+      b = fract(random(i + 506) - 0.021 * t);
+    const [x, y] = preset === 'sweep' ? sweep(a, (b - 0.5) * 0.56) : [w * a, h * b];
+    ctx.globalAlpha = 0.53 + 0.43 * Math.cos(t * 2.7 + i * 49);
+    star(x, y, i % 8 === 0 ? 4.6 : 1.54, i % 3 ? gold : cyan);
+  }
+  ctx.restore();
+  const particles = seeds.map((p) => project(p, t, kick)).sort((a, b) => a.z - b.z);
+  if (preset !== 'burst') arcs(t, false);
+  for (const p of particles) {
+    if (preset === 'burst' && p.alpha > 0) {
+      const path = new Path2D();
+      path.moveTo(w * 0.5, h * 0.48);
+      path.quadraticCurveTo(
+        (p.x + w * 0.5) * 0.5 + (p.y - h * 0.48) * 0.22,
+        (p.y + h * 0.48) * 0.5 - (p.x - w * 0.5) * 0.22,
+        p.x,
+        p.y,
+      );
+      ribbon(path, p.i % 3 ? cyan : gold, 0.48 * p.alpha * Math.exp(-(t % 4.8) * 0.78), 0.65);
+    }
+    if (p.z < 0) sheet(p);
+  }
+  anchor(t);
+  if (preset !== 'burst') arcs(t, true);
+  for (const p of particles) if (p.z >= 0) sheet(p);
+  if (preset === 'burst')
+    for (let i = 0; i < 20; i++)
+      orb(
+        w * fract(i * 0.387 + Math.sin(i + t) * 0.018),
+        h * fract(i * 0.77 - 0.064 * t),
+        s * (0.005 + 0.023 * random(i)),
+      );
+  if (kick > 0) {
+    const wave = new Path2D();
+    wave.arc(impulse.x, impulse.y, s * age * 0.65, 0, tau);
+    ribbon(wave, cyan, kick);
+    glow(impulse.x, impulse.y, s * 0.26, gold, kick * 0.38);
+  }
+}
+function replay() {
+  start = performance.now();
+  impulse = null;
+}
+function setPreset(name) {
+  if (!['burst', 'sweep', 'orbit'].includes(name)) return;
+  preset = name;
+  replay();
+  for (const b of document.querySelectorAll('[data-mode]'))
+    b.setAttribute('aria-pressed', String(b.dataset.mode === name));
+}
+window.__setPreset = setPreset;
+window.__replay = replay;
+for (const b of document.querySelectorAll('[data-mode]'))
+  b.addEventListener('click', () => setPreset(b.dataset.mode));
+el('play').addEventListener('click', replay);
+canvas.addEventListener('pointermove', (e) => {
+  mouseX = e.clientX / w - 0.5;
+  mouseY = e.clientY / h - 0.5;
+});
+canvas.addEventListener('pointerleave', () => {
+  mouseX = mouseY = 0;
+});
+canvas.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  impulse = { x: e.clientX, y: e.clientY, at: performance.now() };
+});
+setPreset(query.get('preset') || 'burst');
+if (CHROME_OFF && query.get('autoCycle') !== '0') {
+  const cycleOrder = ['burst', 'sweep', 'orbit'];
+  let cycleIdx = Math.max(0, cycleOrder.indexOf(preset));
+  window.setInterval(() => {
+    if (document.hidden) return;
+    cycleIdx = (cycleIdx + 1) % cycleOrder.length;
+    setPreset(cycleOrder[cycleIdx]);
+  }, 3400);
+}
+async function load() {
+  const list = cards.length ? cards : Array.from({ length: 12 }, () => ({}));
+  let fallback = false;
+  deck = await Promise.all(
+    list.map(async (item, index) => {
+      const [front, back] = await Promise.all([imageFrom(item.frontUrl), imageFrom(item.backUrl)]);
+      if (!front || !back) fallback = true;
+      return { front: makeFace(front, index, false), back: makeFace(back, index, true) };
+    }),
+  );
+  if (fallback) notice(cards.length ? '缺失的牌面已换用经典扑克' : '使用经典扑克牌组');
+  else message.textContent = '';
+  replay();
+  render(start);
+  window.__ready = true;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-ready' }, '*');
+  }
+}
+load();
+</script></body></html>

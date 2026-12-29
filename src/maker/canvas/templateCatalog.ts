@@ -38,6 +38,23 @@ function summarize(template: CanvasWorkflowTemplate, updatedAt: number): CanvasT
     ...(template.skills?.length ? { skills: template.skills } : {}),
     nodeCount: template.nodes.length,
     hasCover: Boolean(templateCoverSource(template)),
+    ...(template.coverPreviews?.length
+      ? {
+          coverPreviews: template.coverPreviews.map((entry) => {
+            const node = entry.nodeId
+              ? template.nodes.find((n) => n.id === entry.nodeId)
+              : undefined;
+            const isAnim = Boolean(
+              entry.frameSetInfo?.frames.length ||
+              (node && (node.type === 'animation' || node.type === 'sequence'))
+            );
+            return {
+              label: entry.label,
+              type: isAnim ? ('animation' as const) : ('image' as const),
+            };
+          }),
+        }
+      : {}),
     ...(template.previewChapters?.length ? { hasChapterPreview: true } : {}),
     updatedAt,
   };

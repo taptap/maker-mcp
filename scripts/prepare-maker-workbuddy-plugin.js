@@ -36,6 +36,7 @@ const SHARED_SKILLS = [
   'maker-scene-furniture-workflow',
   'maker-sprite-stack-workflow',
   'maker-hd2d-scene-workflow',
+  'maker-3d-foil-card-workflow',
   'lua-ui-to-json',
   'maker-project-check',
   'taptap-maker-local',
@@ -361,6 +362,40 @@ async function main() {
     let content = readFileSync(entry, 'utf8');
     for (const [from, to] of rewrites) content = content.replaceAll(from, to);
     writeFileSync(entry, content);
+  }
+  const foilSkill = join(pluginRoot, 'skills/maker-3d-foil-card-workflow');
+  if (existsSync(foilSkill)) {
+    const flattenDir = (current) => {
+      for (const entry of readdirSync(current, { withFileTypes: true })) {
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) flattenDir(full);
+        else renameSync(full, join(foilSkill, entry.name));
+      }
+    };
+    for (const directory of ['references', 'scripts', 'assets']) {
+      const target = join(foilSkill, directory);
+      if (!existsSync(target)) continue;
+      flattenDir(target);
+      rmSync(target, { recursive: true });
+    }
+    const entry = join(foilSkill, 'SKILL.md');
+    writeFileSync(
+      entry,
+      readFileSync(entry, 'utf8')
+        .replaceAll(
+          'references/texture-contract-and-pipeline.md',
+          'texture-contract-and-pipeline.md'
+        )
+        .replaceAll(
+          'references/urhox-and-webgl2-shader-guide.md',
+          'urhox-and-webgl2-shader-guide.md'
+        )
+        .replaceAll('scripts/build_foil_card.py', 'build_foil_card.py')
+        .replaceAll('scripts/build_card_gallery.py', 'build_card_gallery.py')
+        .replaceAll('scripts/compile_luatween_cards.mjs', 'compile_luatween_cards.mjs')
+        .replaceAll('scripts/render_gilded_backs.py', 'render_gilded_backs.py')
+        .replaceAll('scripts/build_custom_template_zip.py', 'build_custom_template_zip.py')
+    );
   }
   const uiSkill = join(pluginRoot, 'skills/maker-ui-workflow');
   renameSync(join(uiSkill, 'scripts/assemble-ui.mjs'), join(uiSkill, 'assemble-ui.mjs'));

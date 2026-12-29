@@ -48,7 +48,7 @@ import { closeAllParticleEditorEvents } from '../particleEditor/store.js';
 import { handleProjectAssetsRoute } from './projectAssets.js';
 import { chooseProjectDirectory } from './folderPicker.js';
 import { discoverConsoleProjects } from './projectDiscovery.js';
-import { handleCanvasProjectRoute } from './canvasRoutes.js';
+import { handleCanvasProjectRoute, isValidFoilPreviewSession } from './canvasRoutes.js';
 import { resolvedModelSettingsForDisplay } from './canvasRecognition.js';
 import { handleUiEditorRoute, serveUiEditor } from './uiEditorRoutes.js';
 import { UiRenderBridge } from '../uiEditor/renderBridge.js';
@@ -470,13 +470,55 @@ export async function startConsoleServer(options: {
         /^\/api\/(?:projects\/[^/]+\/)?svg-editor\/canvases\/[^/]+\/plugins\/[^/]+(?:\/.*)?$/.test(
           url.pathname
         );
+      // Read-only foil preview textures/videos and gallery-nested card viewers are allowed from
+      // opaque-origin sandboxed preview iframes ONLY when presenting a valid short-lived preview
+      // session token minted by a prior same-origin console request.
+      const foilMediaTokenMatch =
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        (!request.headers.origin || request.headers.origin === 'null')
+          ? /^\/api\/projects\/([^/]+)\/canvas-foil-preview-s\/([a-f0-9]{32})\/[A-Za-z0-9_-]{1,80}\/textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm))$/.exec(
+              url.pathname
+            )
+          : null;
+      const decodeKeySafe = (raw: string): string | null => {
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          return null;
+        }
+      };
+      const foilMediaKey = foilMediaTokenMatch ? decodeKeySafe(foilMediaTokenMatch[1]) : null;
+      const isSandboxedFoilMediaRead = Boolean(
+        foilMediaTokenMatch &&
+        foilMediaKey !== null &&
+        isValidFoilPreviewSession(foilMediaKey, foilMediaTokenMatch[2])
+      );
+      const foilChildTokenMatch =
+        request.method === 'GET' &&
+        (!request.headers.origin || request.headers.origin === 'null') &&
+        request.headers['sec-fetch-dest'] === 'iframe'
+          ? /^\/api\/projects\/([^/]+)\/canvas-foil-preview-s\/([a-f0-9]{32})\/[A-Za-z0-9_-]{1,80}\/web\/(?:index|entrance)\.html$/.exec(
+              url.pathname
+            )
+          : null;
+      const foilChildKey = foilChildTokenMatch ? decodeKeySafe(foilChildTokenMatch[1]) : null;
+      const isSandboxedFoilChildFrame = Boolean(
+        foilChildTokenMatch &&
+        foilChildKey !== null &&
+        isValidFoilPreviewSession(foilChildKey, foilChildTokenMatch[2])
+      );
       if (
         request.headers.host !== new URL(origin).host ||
         (request.headers.origin &&
           request.headers.origin !== origin &&
           !isSandboxedPluginAssetRead &&
+          !isSandboxedFoilMediaRead &&
+          !isSandboxedFoilChildFrame &&
           !(isSvgRuntimeRead && request.headers.origin === 'null')) ||
-        (request.headers['sec-fetch-site'] === 'cross-site' && !isSvgRuntimeRead)
+        (request.headers['sec-fetch-site'] === 'cross-site' &&
+          !isSvgRuntimeRead &&
+          !isSandboxedFoilMediaRead &&
+          !isSandboxedFoilChildFrame)
       ) {
         throw new ConsoleError('Foreign host or origin rejected.', 403);
       }

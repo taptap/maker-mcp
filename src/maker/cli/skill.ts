@@ -23,6 +23,7 @@ const BUNDLED_SKILLS = [
   { name: 'maker-scene-furniture-workflow' },
   { name: 'maker-sprite-stack-workflow' },
   { name: 'maker-hd2d-scene-workflow' },
+  { name: 'maker-3d-foil-card-workflow' },
   { name: 'lua-ui-to-json' },
   { name: 'maker-project-check' },
   {

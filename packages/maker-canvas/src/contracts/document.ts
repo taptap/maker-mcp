@@ -246,6 +246,12 @@ export interface CanvasDocument {
 export interface CanvasDocumentSettings {
   /** Asset constraint appended to image requests; absent uses the built-in text. */
   assetConstraintText?: string;
+  /** Optional custom themed background image rendered behind this canvas board. */
+  background?: {
+    assetPath: string;
+    opacity?: number;
+    blur?: number;
+  };
 }
 
 export interface CanvasTemplateFlow {

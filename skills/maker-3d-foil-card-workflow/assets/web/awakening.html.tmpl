@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{CARD_TITLE}}</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #050610;
+  color: #f2dfbd;
+  font: 13px system-ui;
+}
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+  cursor: pointer;
+}
+nav,
+#status,
+h1 {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  white-space: nowrap;
+}
+h1 {
+  top: 3%;
+  font: normal 16px serif;
+  letter-spacing: 0.2em;
+  pointer-events: none;
+  text-shadow: 0 2px 8px black;
+}
+nav {
+  bottom: 2%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #0b0b15df;
+  border: 1px solid #ffe3b344;
+  padding: 4px;
+  border-radius: 32px;
+}
+button {
+  font: inherit;
+  padding: 7px 15px;
+  color: inherit;
+  border: none;
+  cursor: pointer;
+  background: #fff1;
+  border-radius: 20px;
+}
+button[aria-pressed='true'],
+button:hover,
+#trigger {
+  color: #281809;
+  background: linear-gradient(115deg, #fff2ce, #daaf70);
+}
+#status {
+  top: 6%;
+  width: max-content;
+  max-width: 94vw;
+  white-space: normal;
+  text-align: center;
+  border-radius: 22px;
+  background: #0a0813ea;
+  box-shadow: 0 0 18px #f7c78e22;
+  padding: 7px 14px;
+  font-size: clamp(10px, 3.5vw, 13px);
+  border: 1px solid #f2d5a744;
+  pointer-events: none;
+}
+#status:empty,
+.embed h1 {
+  display: none;
+}
+#status button {
+  pointer-events: auto;
+}
+.embed nav {
+  bottom: 5px;
+}
+@media (max-width: 520px) {
+  nav {
+    gap: 2px;
+    font-size: clamp(8px, 3.2vw, 12px);
+    padding: 3px;
+  }
+  button {
+    padding: 6px 1.65vw;
+  }
+}
+.embed nav {
+  font-size: clamp(8px, 3.2vw, 12px);
+  padding: 3px;
+}
+.embed button {
+  padding: 5px min(1.6vw, 10px);
+}
+.no-chrome nav, .no-chrome h1, .no-chrome #message { display: none !important; }
+</style></head><body>
+<canvas id="stage"></canvas><h1>{{CARD_TITLE}}</h1>
+<div id="status" role="status">正在加载卡牌…</div>
+<nav><button id="trigger">⚡ 触发觉醒</button><button id="flip">卡背</button><button id="idle" aria-pressed="true">摇曳</button></nav>
+<script>
+'use strict';
+const el = (id) => document.getElementById(id),
+  canvas = el('stage'),
+  message = el('status');
+const query = new URLSearchParams(location.search),
+  EMBED = query.get('embed') === '1';
+const CHROME_OFF = query.get('chrome') === '0';
+if (EMBED) document.body.classList.add('embed');
+if (CHROME_OFF) document.body.classList.add('no-chrome');
+window.__ready = false;
+function notice(text) {
+  message.textContent = text;
+  message.getAnimations().forEach((a) => a.cancel());
+  message.animate(
+    [
+      { opacity: 0, translate: '0 -12px' },
+      { opacity: 1, translate: '0 0', offset: 0.13 },
+      { opacity: 1, offset: 0.76 },
+      { opacity: 0, translate: '0 -8px' },
+    ],
+    { duration: 1800, fill: 'forwards' },
+  );
+}
+function imageFrom(source) {
+  if (!source) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timeout = setTimeout(() => resolve(null), 15000);
+    function done(value) {
+      clearTimeout(timeout);
+      resolve(value);
+    }
+    img.addEventListener('load', () => done(img), { once: true });
+    img.addEventListener('error', () => done(null), { once: true });
+    img.src = source;
+  });
+}
+
+const config = {{CARD_CONFIG_JSON}},
+  sources = {{TEX_SOURCES_JSON}};
+const depth = {{DEPTH_SCALE}},
+  foil = {{FOIL_INTENSITY}};
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
+const vertex = `#version 300 es
+out vec2 uv;
+void main(){
+ uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+ gl_Position=vec4(uv*2.-1.,0.,1.);
+}`;
+const fragment = `#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 frag;
+uniform vec2 res,origin;
+uniform mat3 invPose;
+uniform sampler2D art,backdrop,matte,lights,repaired,reverseArt,finishMap,phaseMap;
+uniform float time,elapsed,zoom,depth,foil;
+uniform sampler2D artB,backdropB,matteB,lightsB;
+uniform bool targetB,hasArtB;
+uniform vec3 face,secondFace;
+const vec3 gold=vec3(1.,.71,.37);
+const vec2 size=vec2(.5,.75);
+float hash(vec2 p){return fract(sin(dot(p,vec2(15.79,33.1)))*4378.215);}
+float glow(float d,float w){return exp(-abs(d)/w);}
+vec3 rainbow(float t){return .52+.48*cos(t+vec3(0.,2.094,4.189));}
+float protect(vec2 p,vec3 f){return f.z*(1.-smoothstep(.073,.165,length((p-f.xy)*vec2(1.,1.5))));}
+vec3 dial(vec2 p,vec3 energy){
+ float a=atan(p.y,p.x+.00001)+time*.42,r=length(p);
+ float arc=pow(.5+.5*cos(a*5.),5.);
+ float tick=1.-smoothstep(.025,.1,abs(fract(a*15.27887)-.5));
+ float track=glow(r-.354,.002)+.65*glow(r-.377,.0016)+.52*glow(r-.326,.0014);
+ float ticks=tick*(1.-smoothstep(.006,.009,abs(r-.365)));
+ float jewel=glow(abs(fract(a*1.90986)-.5)+10.*abs(r-.354),.06);
+ return (energy+.2)*(track*(.68+arc)+ticks*.95+glow(r-.354,.034)*(.14+.72*arc)+jewel*1.7);
+}
+// Continuous screen-space turbulence avoids an angular seam at the ring origin.
+float noise2(vec2 p){
+ vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+            mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y)-.5;
+}
+float turbulence(vec2 p){
+ vec2 flow=vec2(elapsed*2.4,-elapsed*4.5);
+ return noise2(p*14.+flow)+.53*noise2(p*37.-flow)+.27*noise2(p*87.+2.*flow)+.14*noise2(p*171.-flow);
+}
+vec3 front(vec2 st,vec2 eye,vec3 energy,float surge,bool tint,
+           sampler2D ink,sampler2D scene,sampler2D masks,sampler2D lightMap,sampler2D heroMap){
+ vec2 ray=eye*depth*vec2(1.,.667);
+ vec2 fg=st+ray*.022,wp=st+ray*.008,bg=(st-.5)*.92+.5+ray*.062;
+ vec4 m=texture(masks,fg),prop=texture(masks,wp),l=texture(lightMap,st);
+ float frame=texture(masks,st).a;
+ vec3 base=texture(scene,bg).rgb*.79;
+ vec3 hero=texture(heroMap,fg).rgb;
+ vec3 objectInk=texture(ink,wp).rgb;
+ float safe=1.-max(protect(fg,face),protect(fg,secondFace));
+ if(tint){
+   vec3 crimson=vec3(1.15,.11,.085);
+   base=mix(base,crimson*dot(base,vec3(.63,.87,.48)),.66);
+   float y=dot(hero,vec3(.3,.58,.12));
+   hero=mix(hero,crimson*y*1.65+gold*pow(y,3.),.37+.46*safe);
+   objectInk=mix(objectInk,crimson*length(objectInk)+gold*l.b*.28,.63);
+ }
+ base+=dial((st-vec2(.5,.308))*vec2(1.,1.5)+eye*.026,energy);
+ float shadow=texture(masks,fg-vec2(.013,.021)).r;
+ vec3 col=mix(base*(1.-.37*shadow),hero,m.r);
+ float item=min(1.,prop.g+prop.b);
+ col=mix(col,objectInk,item);
+ col=mix(col,texture(ink,st).rgb,frame);
+ float sweep=dot(st,vec2(.9,.5))+dot(eye,vec2(1.7,1.2))-.68+.29*sin(time*.93);
+ float phase=texture(phaseMap,st).r;
+ float beam=glow(sweep,.16)+.64*glow(abs(sweep)-.46,.055);
+ vec3 holo=mix(rainbow(sweep*19.+phase),energy,.43);
+ col+=foil*safe*holo*(.18+.82*beam)*(.14+l.g*m.r*.35+item*l.b*.82+frame*l.a*.77);
+ vec2 q=abs(st-.5)*vec2(1.,1.5);
+ float edge=min(.5-q.x,.75-q.y);
+ float trim=glow(edge-.009,.0018)+.73*glow(edge-.019,.0012);
+ col+=gold*trim*(.96+beam+surge);
+ // Small floating faceted motes in the front plane.
+ vec2 grid=(st-eye*.019+vec2(0.,time*.025))*vec2(6.,9.);
+ float seed=hash(floor(grid));vec2 f=fract(grid)-.5;
+ float diamond=abs(f.x)*1.8+abs(f.y);
+ col+=energy*safe*step(.82,seed)*(.7+.28*sin(time*3.+seed*62.))*(glow(diamond,.078)+step(diamond,.104)*(.43+.56*step(0.,f.x)));
+ return col;
+}
+void main(){
+ vec2 aspect=vec2(res.x/res.y,1.),p=(uv-.5)*aspect;
+ float surge=smoothstep(0.,.14,elapsed)*(1.-smoothstep(.14,.36,elapsed));
+ float alive=1.-smoothstep(.48,.65,elapsed);
+ vec2 delta=(uv-origin)*aspect;
+ float r=length(delta);
+ // Cover the far side of the card even for taps near its edges.
+ float reach=length((origin-.5)*aspect)+1.09/zoom;
+ float radius=reach*clamp((elapsed-.05)/.57,0.,1.);
+ float offset=r-radius,flame=0.;
+ if(elapsed<.65 && abs(offset)<.16)flame=turbulence(delta);
+ float wave=offset-.052*flame*smoothstep(.0,.075,radius);
+ bool revealed=elapsed>=.65 || (elapsed>.05 && wave<0.);
+ bool formB=revealed?targetB:!targetB;
+ vec3 energy=formB?vec3(1.,.22,.075):vec3(.52,.87,1.);
+ vec2 displaced=p+.007*delta/max(.001,r)*sin(wave*147.)*glow(wave,.034)*alive;
+ vec3 col=vec3(.009,.011,.024)+energy*.105*glow(length(p),.31);
+ float horizon=p.y+.794/zoom+.29*p.x*p.x;
+ col+=gold*(.72*glow(horizon,.00092)+.11*glow(horizon,.016))*glow(p.x,.54);
+ vec2 sky=(p+vec2(.002,-.016)*time)*20.;
+ col+=gold*step(.78,hash(floor(sky)))*glow(length(fract(sky)-.5),.062)*.73;
+ // Ray/box intersection keeps the thin metallic side visible even at 90 degrees.
+ vec3 ro=invPose*vec3(0.,0.,2.8),rd=invPose*vec3(displaced*zoom,-2.8);
+ vec3 bounds=vec3(size,.012),recip=sign(rd+1.e-7)/max(abs(rd),vec3(1.e-6));
+ vec3 mid=-ro*recip,halfSpan=abs(recip)*bounds,entry=mid-halfSpan,exitAt=mid+halfSpan;
+ float nearT=max(max(entry.x,entry.y),entry.z),farT=min(min(exitAt.x,exitAt.y),exitAt.z);
+ vec3 hit=ro+nearT*rd;
+ vec2 eye=ro.xy/2.8;
+ if(nearT<=farT){
+   vec2 st=.5+hit.xy*vec2(1.,-.666667);
+   if(nearT!=entry.z)col=gold*(.62+.4*cos(time+hit.y*9.));
+   else if(hit.z>0.){
+     // Select one complete form per pixel. The poses never crossfade.
+     float rim=alive*glow(wave,.041);
+     if(formB&&hasArtB)col=front(st,eye,energy,rim,false,artB,backdropB,matteB,lightsB,artB);
+     else col=front(st,eye,energy,rim,formB,art,backdrop,matte,lights,repaired);
+   }
+   else{
+     st.x=1.-st.x;
+     vec4 fin=texture(finishMap,st);
+     float h=min(1.,fin.g*2.),core=max(0.,fin.g*2.-1.);
+     float run=pow(max(0.,dot(fin.ba*2.-1.,vec2(cos(time),sin(time)))),10.);
+     col=texture(reverseArt,st).rgb+energy*core*(.68+.27*sin(time*3.));
+     col+=foil*(gold*h*run*.76+rainbow(st.x*5.+time)*fin.r*.18*glow(st.y+eye.x-.5,.35));
+   }
+ }
+ for(int i=0;i<4;i++){
+   vec2 corner=(size-.014)*vec2((i&1)==0?-1.:1.,i<2?-1.:1.);
+   vec3 cp=transpose(invPose)*vec3(corner,ro.z>0.?.012:-.012);
+   vec2 cornerPos=cp.xy*2.8/(2.8-cp.z)/zoom;
+   vec2 d=abs(p-cornerPos);
+   float cornerWave=length(cornerPos-(origin-.5)*aspect)-radius;
+   float flare=alive*glow(cornerWave,cornerWave>0.?.028:.096);
+   float spark=glow(d.x,.0016)*glow(d.y,.022)+glow(d.y,.0016)*glow(d.x,.022);
+   col+=(gold+energy*.32)*(spark+glow(length(d),.008))*(.93+.33*sin(time*2.+float(i)*1.57)+flare*5.);
+   col+=gold*flare*glow(length(d),.041)*1.95;
+ }
+ if(elapsed<.65){
+   float fire=alive*smoothstep(.0,.09,elapsed);
+   float core=glow(wave,.0065+.004*flame);
+   float tongues=glow(wave-.013*flame,.019)*(1.+.85*flame);
+   float filaments=glow(wave+.021+.019*flame,.0025);
+   col+=fire*(vec3(2.9,2.7,2.25)*core+vec3(1.92,.91,.29)*tongues
+              +gold*filaments+vec3(.84,.27,.052)*glow(wave,.049));
+   col+=surge*glow(r,.12)*(gold+.36);
+   vec2 g=(p-vec2(0.,elapsed*.85))*vec2(27.,15.);
+   float seed=hash(floor(g));
+   col+=step(.71,seed)*alive*gold*glow(length((fract(g)-.5)*vec2(1.,.42)),.055)*2.7;
+ }
+ frag=vec4(col,1.);
+}`;
+let awakened = query.get('awakened') === '1',
+  surgeAt = -Infinity,
+  announced = true,
+  drag = null;
+let lastDraw = -Infinity,
+  yaw = 0,
+  pitch = 0,
+  target = null,
+  idle = true,
+  zoom = 1.8,
+  pose;
+const program = gl?.createProgram(),
+  u = {},
+  textures = {};
+function resize() {
+  const ratio = Math.min(EMBED ? 1.5 : 2, devicePixelRatio);
+  canvas.width = Math.max(1, Math.round(innerWidth * ratio));
+  canvas.height = Math.max(1, Math.round(innerHeight * ratio));
+  zoom = Math.max(EMBED ? 1.68 : 1.92, (1.11 * canvas.height) / canvas.width);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniform2f(u.res, canvas.width, canvas.height);
+  gl.uniform1f(u.zoom, zoom);
+}
+function bindForm() {
+  gl.uniform1i(u.targetB, awakened);
+  el('trigger').textContent = awakened ? '✦ 返回常态' : '⚡ 触发觉醒';
+}
+function draw(now) {
+  requestAnimationFrame(draw);
+  const elapsed = (now - surgeAt) / 1000,
+    pulse = Math.max(0, 0.65 - elapsed);
+  if (EMBED && !drag && pulse <= 0 && now - lastDraw < 38) return;
+  const interval = Math.min(80, now - lastDraw),
+    t = now * 0.001;
+  // Preserve fractional frame time across refresh rates.
+  lastDraw = EMBED && !drag && pulse <= 0 && interval < 80 ? now - ((now - lastDraw) % 38) : now;
+  if (!announced && elapsed >= 0.14) {
+    announced = true;
+    notice(awakened ? '🔥 冲击波扩散！已觉醒至二阶段形态 B' : '✦ 能量收敛 · 返回常态形态 A');
+  }
+  if (target !== null || idle) {
+    const base = target ?? Math.round(yaw / Math.PI) * Math.PI;
+    const k = 1 - Math.exp(-interval * 0.011);
+    yaw += (base + (idle ? 0.124 * Math.sin(t * 1.41) : 0) - yaw) * k;
+    pitch += ((idle ? 0.083 * Math.cos(t * 1.83) : 0) - pitch) * k;
+  }
+  const cx = Math.cos(pitch),
+    sx = Math.sin(pitch),
+    cy = Math.cos(yaw),
+    sy = Math.sin(yaw);
+  pose = [cy, sx * sy, cx * sy, 0, cx, -sx, -sy, sx * cy, cx * cy];
+  gl.uniformMatrix3fv(u.invPose, false, pose);
+  gl.uniform1f(u.elapsed, Math.min(1, elapsed));
+  gl.uniform1f(u.time, t);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  el('flip').textContent = cy >= 0 ? '卡背' : '正面';
+}
+function awaken(x = 0.5, y = 0.37) {
+  if (!window.__ready || performance.now() - surgeAt < 650) return;
+  if (Math.cos(yaw) < 0) {
+    yaw = Math.round(yaw / (2 * Math.PI)) * 2 * Math.PI;
+    pitch = 0;
+    target = null;
+  }
+  target = null;
+  gl.uniform2f(u.origin, x, y);
+  awakened = !awakened;
+  bindForm();
+  announced = false;
+  surgeAt = performance.now();
+}
+window.__toggleAwaken = () => awaken();
+function setIdle(value) {
+  idle = value;
+  target = null;
+  el('idle').setAttribute('aria-pressed', String(idle));
+}
+el('trigger').addEventListener('click', window.__toggleAwaken);
+el('idle').addEventListener('click', () => setIdle(!idle));
+el('flip').addEventListener('click', () => {
+  setIdle(false);
+  target = (Math.round(yaw / Math.PI) + 1) * Math.PI;
+});
+canvas.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary || !window.__ready) return;
+  e.stopPropagation();
+  canvas.setPointerCapture(e.pointerId);
+  drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false, id: e.pointerId };
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (drag?.id !== e.pointerId) return;
+  const x = e.clientX - drag.x,
+    y = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(x, y) < 5) return;
+  drag.moved = true;
+  setIdle(false);
+  yaw = drag.yaw + x * 0.012;
+  pitch = Math.max(-0.92, Math.min(0.92, drag.pitch + y * 0.01));
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (drag?.id !== e.pointerId) return;
+  const tap = !drag.moved;
+  drag = null;
+  if (!tap) return;
+  const x = e.clientX / innerWidth,
+    y = 1 - e.clientY / innerHeight;
+  const dx = ((x - 0.5) * zoom * innerWidth) / innerHeight,
+    dy = (y - 0.5) * zoom;
+  const dir = [0, 1, 2].map((i) => pose[i] * dx + pose[i + 3] * dy - pose[i + 6] * 2.8);
+  const t = (Math.sign(pose[8]) * 0.012 - 2.8 * pose[8]) / dir[2];
+  if (t > 0 && Math.abs(2.8 * pose[6] + t * dir[0]) < 0.5 && Math.abs(2.8 * pose[7] + t * dir[1]) < 0.75)
+    awaken(x, y);
+});
+canvas.addEventListener('lostpointercapture', () => {
+  drag = null;
+});
+async function init() {
+  if (!gl) throw Error('需要支持 WebGL2 的浏览器');
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, vertex],
+    [gl.FRAGMENT_SHADER, fragment],
+  ]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
+    const name = gl.getActiveUniform(program, i).name;
+    u[name] = gl.getUniformLocation(program, name);
+  }
+  const keys = [
+    'print',
+    'bg',
+    'mask',
+    'light',
+    'repair',
+    'rev',
+    'finish',
+    'phaseMap',
+    'printB',
+    'bgB',
+    'maskB',
+    'lightB',
+  ];
+  const images = await Promise.all(keys.map((k) => imageFrom(sources[k])));
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  images.forEach((img, i) => {
+    if (!img) {
+      if (i < 8) throw Error('无法加载贴图 ' + keys[i]);
+      return;
+    }
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+      gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    textures[keys[i]] = tex;
+  });
+  // Keep both forms resident within WebGL2's minimum of sixteen fragment samplers.
+  const samplers = [
+    'art', 'backdrop', 'matte', 'lights', 'repaired', 'reverseArt', 'finishMap', 'phaseMap',
+    'artB', 'backdropB', 'matteB', 'lightsB',
+  ];
+  keys.forEach((key, i) => {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, textures[key] || textures[key.slice(0, -1)]);
+    gl.uniform1i(u[samplers[i]], i);
+  });
+  gl.uniform1i(u.hasArtB, !!textures.printB);
+  gl.uniform1f(u.depth, depth);
+  gl.uniform1f(u.foil, foil);
+  gl.uniform3fv(u.face, config.faceProtect || [0.5, 0.29, 0.85]);
+  gl.uniform3fv(u.secondFace, config.faceProtect2 || [0, 0, 0]);
+  gl.uniform2f(u.origin, 0.5, 0.5);
+  bindForm();
+  resize();
+  window.addEventListener('resize', resize);
+  message.textContent = '';
+  if (!textures.printB) notice('形态 B 使用赤金着色');
+  else if (keys.some((k) => sources[k] && !textures[k])) notice('部分辅助贴图加载失败，已使用常态贴图');
+  draw(performance.now());
+  window.__ready = true;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-ready' }, '*');
+  }
+  if (CHROME_OFF && query.get('autoCycle') !== '0') {
+    window.setInterval(() => {
+      if (!document.hidden && !drag) awaken(0.5, 0.42);
+    }, 3400);
+  }
+}
+init().catch((err) => {
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'maker-foil-preview-error' }, '*');
+  }
+  message.textContent = err.message + ' ';
+  const retry = document.createElement('button');
+  retry.textContent = '重试';
+  retry.addEventListener('click', () => location.reload());
+  message.append(retry);
+});
+</script></body></html>

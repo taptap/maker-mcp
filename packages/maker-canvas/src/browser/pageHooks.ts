@@ -546,15 +546,44 @@ function applyMediaLoadingPatches(source: string): string {
     [
       "    let hoveredImageCard = mediaOnly === true && canvasWeb && !drag && !canvasCrop ? world.querySelector(':scope > .card.image:hover') : null;",
       "    if (hoveredImageCard && (!hoveredImageCard.querySelector('.image-size-info:not([hidden])') || (changedSectionId && hoveredImageCard.canvasImageLayout && hoveredImageCard.canvasImageLayout.node.sectionId === changedSectionId))) hoveredImageCard = null;",
+      "    board.classList.toggle('canvas-dragging', Boolean(drag && ['pan', 'move', 'resize', 'marquee'].includes(drag.kind)));",
+      "    if (!board.dataset.dragClearBound) { board.dataset.dragClearBound = '1'; const clearDragClass = function () { board.classList.remove('canvas-dragging'); }; window.addEventListener('pointerup', clearDragClass, true); window.addEventListener('pointercancel', clearDragClass, true); }",
+      '    const keptInteractive = new Map();',
+      '    for (const child of Array.from(world.children)) {',
+      "      if (child.classList && child.classList.contains('animation') && child.dataset && child.dataset.id && child.dataset.interactiveCardKey && child.querySelector('.animation-preview-stage')) {",
+      '        keptInteractive.set(child.dataset.id, child);',
+      '      }',
+      '    }',
       '    animationCards.beginRender(documentState.nodes);',
-      '    if (hoveredImageCard) Array.from(world.children).forEach(function (card) { if (card !== hoveredImageCard) card.remove(); });',
-      '    else world.replaceChildren();',
+      '    if (hoveredImageCard || keptInteractive.size) {',
+      '      Array.from(world.children).forEach(function (card) {',
+      '        if (card !== hoveredImageCard && !(card.dataset && keptInteractive.get(card.dataset.id) === card)) card.remove();',
+      '      });',
+      '    } else world.replaceChildren();',
     ].join('\n')
   );
   page = replaceOnce(
     page,
     "      const card = document.createElement('article');",
     [
+      '      const keptCard = node.type === "animation" ? keptInteractive.get(node.id) : null;',
+      '      if (keptCard) {',
+      '        const expectedPath = (node.frameSetInfo && node.frameSetInfo.interactivePreviewPath) || "";',
+      '        const expectedUrl = node.assetPath ? store.mediaUrl(node.assetPath) : "";',
+      '        const expectedKey = expectedPath + "|" + (node.assetPath || "") + "|" + (node.assetVersion || "") + "|" + expectedUrl;',
+      '        keptInteractive.delete(node.id);',
+      '        if (expectedPath && keptCard.dataset.interactiveCardKey === expectedKey) {',
+      '          keptCard.classList.toggle("selected", selected.has(node.id));',
+      '          keptCard.style.left = node.x + "px";',
+      '          keptCard.style.top = node.y + "px";',
+      '          keptCard.style.width = node.width + "px";',
+      '          keptCard.style.height = node.height + "px";',
+      '          const titleEl = keptCard.querySelector(".canvas-card-header strong, :scope > strong");',
+      '          if (titleEl && titleEl.textContent !== (node.title || "未命名")) titleEl.textContent = node.title || "未命名";',
+      '          continue;',
+      '        }',
+      '        keptCard.remove();',
+      '      }',
       '      if (hoveredImageCard && hoveredImageCard.dataset.id === node.id) {',
       "        const img = hoveredImageCard.querySelector('img');",
       '        const url = media[node.assetPath] && (store.previewMediaUrl ? store.previewMediaUrl(node.assetPath) : store.mediaUrl(node.assetPath) || media[node.assetPath]);',
@@ -572,7 +601,7 @@ function applyMediaLoadingPatches(source: string): string {
   page = replaceOnce(
     page,
     "      world.append(card);\n      if (canvasWeb && ['section', 'note']",
-    "      world.insertBefore(card, hoveredImageCard);\n      if (canvasWeb && ['section', 'note']"
+    "      if (node.type === 'section') { const firstNonSection = Array.from(world.children).find(function (child) { return !child.classList.contains('section'); }) || null; world.insertBefore(card, firstNonSection); } else { world.insertBefore(card, hoveredImageCard); }\n      if (canvasWeb && ['section', 'note']"
   );
   page = replaceOnce(
     page,
@@ -582,7 +611,7 @@ function applyMediaLoadingPatches(source: string): string {
   page = replaceOnce(
     page,
     '    refreshCanvasGroupHeaders(world, documentState.nodes, function (id)',
-    '    if (hoveredImageCard) hoveredImageCard.remove();\n    refreshCanvasGroupHeaders(world, documentState.nodes, function (id)'
+    '    if (hoveredImageCard) hoveredImageCard.remove();\n    keptInteractive.forEach(function (staleCard) { staleCard.remove(); });\n    refreshCanvasGroupHeaders(world, documentState.nodes, function (id)'
   );
   page = replaceOnce(
     page,

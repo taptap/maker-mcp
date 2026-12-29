@@ -1,0 +1,3 @@
+<technique vs="FoilCardBack" ps="FoilCardBack" psdefines="BACK_PLATE">
+  <pass name="base" />
+</technique>

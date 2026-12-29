@@ -13,7 +13,9 @@ import { demoResourceIdFromReference, demoResourceInfo } from '../demoResources.
 import { canvasImagePreview } from './canvasImagePreview.js';
 import { canvasImageModels } from './canvasImageModels.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { CANVAS_JSON_LIMIT, CanvasStoreError } from '../canvas/model.js';
 import { MakerCanvasFiles, type AudioProgress } from '../canvas/files.js';
@@ -92,6 +94,60 @@ function stringList(value: unknown): string[] | undefined {
   return value;
 }
 
+const FOIL_PREVIEW_SESSION_TTL_MS = 30 * 60 * 1000;
+const FOIL_PREVIEW_SESSION_MAX = 256;
+const foilPreviewSessions = new Map<string, { projectKey: string; expiresAt: number }>();
+
+function pruneFoilPreviewSessions(now: number): void {
+  for (const [token, entry] of foilPreviewSessions) {
+    if (entry.expiresAt <= now) foilPreviewSessions.delete(token);
+  }
+  while (foilPreviewSessions.size >= FOIL_PREVIEW_SESSION_MAX) {
+    const oldest = foilPreviewSessions.keys().next().value;
+    if (oldest === undefined) break;
+    foilPreviewSessions.delete(oldest);
+  }
+}
+
+function mintFoilPreviewSession(projectKey: string): string {
+  const now = Date.now();
+  pruneFoilPreviewSessions(now);
+  const token = randomBytes(16).toString('hex');
+  foilPreviewSessions.set(token, { projectKey, expiresAt: now + FOIL_PREVIEW_SESSION_TTL_MS });
+  return token;
+}
+
+export function isValidFoilPreviewSession(projectKey: string, token: string): boolean {
+  if (!/^[a-f0-9]{32}$/.test(token)) return false;
+  const entry = foilPreviewSessions.get(token);
+  if (!entry) return false;
+  const now = Date.now();
+  if (entry.expiresAt <= now) {
+    foilPreviewSessions.delete(token);
+    return false;
+  }
+  if (entry.projectKey !== projectKey) return false;
+  // Slide expiration forward on active authenticated preview reads.
+  entry.expiresAt = now + FOIL_PREVIEW_SESSION_TTL_MS;
+  return true;
+}
+
+function renewFoilPreviewSessions(projectKey: string): number {
+  const now = Date.now();
+  let renewed = 0;
+  for (const [token, entry] of foilPreviewSessions) {
+    if (entry.expiresAt <= now) {
+      foilPreviewSessions.delete(token);
+      continue;
+    }
+    if (entry.projectKey === projectKey) {
+      entry.expiresAt = now + FOIL_PREVIEW_SESSION_TTL_MS;
+      renewed += 1;
+    }
+  }
+  return renewed;
+}
+
 export async function handleCanvasProjectRoute(options: {
   request: IncomingMessage;
   response: ServerResponse;
@@ -108,12 +164,205 @@ export async function handleCanvasProjectRoute(options: {
     !suffix ||
     (!suffix.startsWith('canvases') &&
       suffix !== 'canvas-media' &&
+      !suffix.startsWith('canvas-foil-preview/') &&
+      !suffix.startsWith('canvas-foil-preview-s/') &&
       !suffix.startsWith('audio-characters'))
   )
     return false;
   const project = registry.resolve(key);
   const files = new MakerCanvasFiles(project.path);
   try {
+    if (suffix === 'canvas-foil-preview/keepalive' && method === 'POST') {
+      const renewed = renewFoilPreviewSessions(key);
+      const body = JSON.stringify({
+        ok: true,
+        renewed,
+        ttlMs: FOIL_PREVIEW_SESSION_TTL_MS,
+      });
+      response.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+      });
+      response.end(body);
+      return true;
+    }
+    const foilPreview = suffix.match(
+      /^canvas-foil-preview(?:-s\/([a-f0-9]{32}))?\/([A-Za-z0-9_-]{1,80})\/(web\/(?:index|entrance|gallery_ui|awakening|flying_cards_fx)\.html|textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm)))$/
+    );
+    if (foilPreview && (method === 'GET' || method === 'HEAD')) {
+      const sessionToken = foilPreview[1];
+      const cardId = foilPreview[2];
+      const relAsset = foilPreview[3];
+      if (sessionToken !== undefined && !isValidFoilPreviewSession(key, sessionToken)) {
+        throw new ConsoleError('3D 炫卡预览会话无效或已过期。', 403);
+      }
+      const cardDir = path.resolve(project.path, 'assets', 'FoilCard', cardId);
+      if (!existsSync(cardDir)) throw new ConsoleError('3D 炫卡预览文件不存在。', 404);
+      const realCardDir = realpathSync(cardDir);
+      const targetFile = path.resolve(realCardDir, relAsset);
+      if (!existsSync(targetFile)) throw new ConsoleError('3D 炫卡预览文件不存在。', 404);
+      const realTarget = realpathSync(targetFile);
+      if (realTarget !== realCardDir && !realTarget.startsWith(realCardDir + path.sep))
+        throw new ConsoleError('预览路径无效。', 400);
+      const isHtml = relAsset.endsWith('.html');
+      if (isHtml) {
+        // Same-origin initial preview loads mint a short-lived session token and redirect to the
+        // tokenized path prefix so relative texture/sub-frame URLs carry the session capability.
+        if (!sessionToken) {
+          const minted = mintFoilPreviewSession(key);
+          const qs = searchParams.toString();
+          const location = `/api/projects/${encodeURIComponent(key)}/canvas-foil-preview-s/${minted}/${cardId}/${relAsset}${qs ? '?' + qs : ''}`;
+          response.writeHead(302, {
+            Location: location,
+            'Cache-Control': 'no-store',
+          });
+          response.end();
+          return true;
+        }
+        const htmlBytes = readFileSync(realTarget);
+        const htmlText = htmlBytes.toString('utf8');
+        // Hash trusted, generated inline scripts without using an HTML filtering regexp.
+        const scriptHashes: string[] = [];
+        const lowerHtml = htmlText.toLowerCase();
+        let cursor = 0;
+        while (cursor < lowerHtml.length) {
+          const openStart = lowerHtml.indexOf('<script', cursor);
+          if (openStart < 0) break;
+          const afterTag = lowerHtml[openStart + 7];
+          if (
+            afterTag !== '>' &&
+            afterTag !== ' ' &&
+            afterTag !== '\t' &&
+            afterTag !== '\n' &&
+            afterTag !== '\r'
+          ) {
+            cursor = openStart + 7;
+            continue;
+          }
+          const openEnd = lowerHtml.indexOf('>', openStart + 7);
+          if (openEnd < 0) break;
+          const closeStart = lowerHtml.indexOf('</script', openEnd + 1);
+          if (closeStart < 0) break;
+          const closeEnd = lowerHtml.indexOf('>', closeStart + 8);
+          if (closeEnd < 0) break;
+          const scriptBody = htmlText.slice(openEnd + 1, closeStart);
+          scriptHashes.push(`'sha256-${createHash('sha256').update(scriptBody).digest('base64')}'`);
+          cursor = closeEnd + 1;
+        }
+        const rawHost = typeof request.headers.host === 'string' ? request.headers.host : '';
+        const safeHost = /^[A-Za-z0-9.:-]{1,128}$/.test(rawHost) ? rawHost : '';
+        const scopedPreviewPrefix = safeHost
+          ? `http://${safeHost}/api/projects/${encodeURIComponent(project.key)}/canvas-foil-preview-s/${sessionToken}/`
+          : '';
+        // index.html and entrance.html may be nested inside the opaque-origin sandboxed
+        // gallery_ui.html iframe; omitting frame-ancestors only on those sandboxed read-only
+        // sub-views keeps the nested chain working without granting console origin privileges.
+        const allowsNestedGalleryFrame =
+          relAsset === 'web/index.html' || relAsset === 'web/entrance.html';
+        response.setHeader(
+          'Content-Security-Policy',
+          [
+            'sandbox allow-scripts',
+            "default-src 'none'",
+            `script-src ${scriptHashes.join(' ') || "'none'"}`,
+            "style-src 'unsafe-inline'",
+            `img-src ${scopedPreviewPrefix ? scopedPreviewPrefix + ' ' : ''}data: blob:`,
+            `media-src ${scopedPreviewPrefix ? scopedPreviewPrefix + ' ' : ''}blob:`,
+            "connect-src 'none'",
+            `frame-src ${scopedPreviewPrefix || "'none'"}`,
+            "base-uri 'none'",
+            "form-action 'none'",
+            ...(allowsNestedGalleryFrame ? [] : ["frame-ancestors 'self'"]),
+          ].join('; ')
+        );
+        response.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': htmlBytes.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Embedder-Policy': 'credentialless',
+        });
+        if (method === 'HEAD') response.end();
+        else response.end(htmlBytes);
+        return true;
+      }
+      const size = statSync(realTarget).size;
+      const isMp4 = relAsset.endsWith('.mp4');
+      const isWebm = relAsset.endsWith('.webm');
+      const contentType = isMp4 ? 'video/mp4' : isWebm ? 'video/webm' : 'image/png';
+      // Only session-tokenized texture/video reads from the sandboxed opaque-origin preview get
+      // cross-origin resource access; CORS ACAO is scoped specifically to Origin: null (not '*').
+      const mediaCorsHeaders: Record<string, string> = sessionToken
+        ? request.headers.origin === 'null'
+          ? {
+              'Access-Control-Allow-Origin': 'null',
+              Vary: 'Origin',
+              'Cross-Origin-Resource-Policy': 'cross-origin',
+            }
+          : {
+              Vary: 'Origin',
+              'Cross-Origin-Resource-Policy': 'cross-origin',
+            }
+        : {
+            'Cross-Origin-Resource-Policy': 'same-origin',
+          };
+      if (isMp4 || isWebm) {
+        const rangeHeader = request.headers.range;
+        if (typeof rangeHeader === 'string' && rangeHeader.length > 0) {
+          const match = /^bytes=([0-9]*)-([0-9]*)$/.exec(rangeHeader);
+          const start = match?.[1] ? Number(match[1]) : Math.max(0, size - Number(match?.[2]));
+          const end = match?.[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+          if (
+            !match ||
+            (!match[1] && !match[2]) ||
+            (!match[1] && Number(match[2]) <= 0) ||
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            start >= size ||
+            end < start
+          ) {
+            response.writeHead(416, { 'Content-Range': `bytes */${size}`, ...mediaCorsHeaders });
+            response.end();
+            return true;
+          }
+          response.writeHead(206, {
+            'Content-Type': contentType,
+            'Content-Range': `bytes ${start}-${end}/${size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            ...mediaCorsHeaders,
+          });
+          if (method === 'HEAD') response.end();
+          else await pipeline(createReadStream(realTarget, { start, end }), response);
+          return true;
+        }
+        response.writeHead(200, {
+          'Content-Type': contentType,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': size,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          ...mediaCorsHeaders,
+        });
+        if (method === 'HEAD') response.end();
+        else await pipeline(createReadStream(realTarget), response);
+        return true;
+      }
+      response.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': size,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...mediaCorsHeaders,
+      });
+      if (method === 'HEAD') response.end();
+      else await pipeline(createReadStream(realTarget), response);
+      return true;
+    }
     const characters = suffix.match(/^(?:canvases\/)?audio-characters(?:\/([a-zA-Z0-9_-]+))?$/);
     if (characters) {
       const id = characters[1];

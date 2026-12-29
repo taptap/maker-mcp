@@ -1,0 +1,1774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>{{CARD_TITLE}} · 3D 立体全息炫卡预览</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #090c14; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; color: #e2e8f0; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .hud {
+    position: fixed; top: 14px; left: 14px; width: 292px;
+    background: rgba(10, 14, 24, 0.86); backdrop-filter: blur(12px);
+    border: 1px solid rgba(251, 191, 36, 0.34); border-radius: 12px; padding: 12px 14px;
+    font-size: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.58);
+  }
+  .hud.hidden { display: none; }
+  .hud h2 { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; color: #fde68a; }
+  .hud p { font-size: 11px; color: #94a3b8; margin-bottom: 10px; line-height: 1.45; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin: 6px 0; gap: 8px; }
+  .row label { color: #cbd5e1; min-width: 68px; }
+  .row input[type=range] { flex: 1; accent-color: #f59e0b; }
+  .row span { width: 34px; text-align: right; color: #fde68a; font-variant-numeric: tabular-nums; }
+  .btns { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+  .btns button {
+    flex: 1 1 auto; padding: 5px 7px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06); color: #e2e8f0; font-size: 11px; cursor: pointer;
+    transition: background .16s ease, border-color .16s ease, color .16s ease;
+  }
+  .btns button.active { background: #f59e0b; color: #111827; border-color: #fbbf24; font-weight: 600; }
+  .rarity-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 8px; }
+  .rarity-row button {
+    flex: 1; padding: 4px 5px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05); color: #cbd5e1; font-size: 10.5px; cursor: pointer;
+  }
+  .rarity-row button { color: var(--tier-light); }
+  .rarity-row button.active, .embed-bar button#eRarity {
+    background: linear-gradient(120deg, var(--tier-light), var(--tier-base));
+    color: #070910; border-color: var(--tier-light); font-weight: 700;
+  }
+  .embed-bar {
+    display: none; position: fixed; left: 6px; right: 6px; bottom: 6px; z-index: 6;
+    align-items: center; justify-content: space-between; gap: 4px;
+    padding: 4px 6px; border-radius: 999px;
+    background: rgba(10, 14, 24, 0.78); backdrop-filter: blur(8px);
+    border: 1px solid rgba(251, 191, 36, 0.30);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .embed-bar.show { display: flex; }
+  .embed-bar .embed-btns { display: flex; gap: 3px; flex: 1; justify-content: center; flex-wrap: nowrap; }
+  .embed-bar button {
+    padding: 3px 7px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08); color: #e2e8f0; font-size: 10px; cursor: pointer;
+    line-height: 1.3; white-space: nowrap;
+  }
+  .embed-bar button.active { background: #f59e0b; color: #111827; border-color: #fbbf24; font-weight: 700; }
+  @media (max-width: 315px) { .embed-bar button { padding: 3px 3px; } }
+  .tier-toast {
+    position: fixed; top: 10px; left: 50%; transform: translate(-50%, -10px) scale(0.92);
+    z-index: 8; pointer-events: none; opacity: 0;
+    padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
+    background: rgba(8, 12, 22, 0.88); backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.35); color: #ffffff;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+    transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+    white-space: nowrap;
+  }
+  .tier-toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  .tier-toast[data-r] { color: var(--tier-light); border-color: var(--tier-base); box-shadow: 0 0 18px var(--tier-glow); }
+  .layer-legend {
+    display: none; position: fixed; right: 10px; top: 10px; z-index: 6;
+    background: rgba(9, 13, 22, 0.80); backdrop-filter: blur(8px);
+    border: 1px solid rgba(251, 191, 36, 0.34); border-radius: 10px;
+    padding: 8px 10px; font-size: 10.5px; line-height: 1.55; color: #cbd5e1;
+    pointer-events: none;
+  }
+  .layer-legend.show { display: block; }
+  .layer-legend strong { display: block; color: #fde68a; margin-bottom: 3px; font-size: 11px; }
+  .layer-legend span { display: block; }
+  .banner {
+    display: none; position: fixed; inset: 0; align-items: center; justify-content: center;
+    background: rgba(9, 12, 20, 0.92); z-index: 10; padding: 24px;
+  }
+  .banner.show { display: flex; }
+  .banner-card {
+    max-width: 520px; background: #111827; border: 1px solid rgba(251, 191, 36, 0.4);
+    border-radius: 14px; padding: 18px 20px; line-height: 1.6;
+  }
+  .banner-card h3 { color: #fde68a; font-size: 15px; margin-bottom: 8px; }
+  .banner-card code {
+    display: block; margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+    background: #020617; color: #7dd3fc; font-size: 12px; word-break: break-all;
+  }
+  .edge-options { display:flex; gap:4px; margin-top:8px; }
+  .edge-options button { flex:1; padding:5px 0; border-radius:6px; font-size:11px; color:#e4e7ec; border:1px solid #ffffff26; background:#ffffff09; cursor:pointer; }
+  .edge-options button[aria-pressed=true] { background:#fde2ac; color:#251e16; border-color:#f4ce83; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="tier-toast" id="tierToast"></div>
+<div class="hud" id="hud">
+  <h2>{{CARD_TITLE}}</h2>
+  <p>5 层真景深影盒（L1 远景→L2 星环→L3 氛围→L4 主体→L5 前景星尘+外框）+ 炸层视图 + 复古黑金鎏金卡背 + 品质流光框。</p>
+  <div class="row"><label>立体深度</label><input id="depth" type="range" min="0.4" max="2.2" step="0.05" value="{{DEPTH_SCALE}}"><span id="depthV">{{DEPTH_SCALE}}</span></div>
+  <div class="row"><label>镭射炫光</label><input id="holo" type="range" min="0.2" max="2.0" step="0.05" value="{{FOIL_INTENSITY}}"><span id="holoV">{{FOIL_INTENSITY}}</span></div>
+  <div class="btns">
+    <button id="bAuto" class="active">摇曳</button>
+    <button id="bFront">正面</button>
+    <button id="bBack">卡背</button>
+    <button id="bExplode">5层炸层</button>
+    <button id="bUpgrade">⬆ 升阶爆光</button>
+  </div>
+  <div class="edge-options" role="group" aria-label="侧边工艺">
+    <button type="button">哥特鎏金</button>
+    <button type="button">银铬荆棘</button>
+    <button type="button">CNC钛槽</button>
+    <button type="button">珠光圆弧</button>
+  </div>
+  <div class="rarity-row" id="rarityRow">
+    <button type="button" data-r="0">无框效</button>
+    <button type="button" data-r="1">N 白银</button>
+    <button type="button" data-r="2">R 翠绿</button>
+    <button type="button" data-r="3">SR 钴蓝</button>
+    <button type="button" data-r="4">SSR 紫晶</button>
+    <button type="button" data-r="5">UR 暗金</button>
+  </div>
+</div>
+<div class="layer-legend" id="layerLegend">
+  <strong>5 层 3D 景深炸层视图</strong>
+  <span>L5 · 前景武器 / 星尘 / 锁死外框</span>
+  <span>L4 · 主体角色独立浮点层</span>
+  <span>L3 · 中景光晕与投影氛围层</span>
+  <span>L2 · 中远景星环 / 云雾视差层</span>
+  <span>L1 · 远景补全底图 + 复古黑金卡背</span>
+</div>
+<div class="embed-bar" id="embedBar">
+  <div class="embed-btns">
+    <button id="eFront">正面</button>
+    <button id="eBack">卡背</button>
+    <button id="eExplode">炸层</button>
+    <button id="eRarity">品质</button>
+    <button id="eUpgrade">⬆升阶</button>
+    <button id="eAuto" class="active">摇曳</button>
+  </div>
+</div>
+<div class="banner" id="corsBanner">
+  <div class="banner-card">
+    <h3>需要通过本地 HTTP 或离线单文件版打开</h3>
+    <p id="corsMsg">浏览器安全策略禁止在 file:// 协议下把外部贴图上传到 WebGL。请在卡片输出目录启动本地静态服务，或重新编译时加上 <code>--standalone-html</code> 生成可直接双击打开的单文件预览。</p>
+    <code>python3 -m http.server 8765</code>
+  </div>
+</div>
+<script>
+const CARD_CONFIG = {{CARD_CONFIG_JSON}};
+const TEX_SOURCES = {{TEX_SOURCES_JSON}};
+
+const qs = new URLSearchParams(location.search);
+const styleNames = ['fantasy', 'cyber', 'chibi', 'otome'];
+const override = qs.get('style');
+const stylePreset = styleNames.includes(override) ? override : CARD_CONFIG.stylePreset;
+const styleIndex = Math.max(0, styleNames.indexOf(stylePreset));
+const edgeNames = ['gothic-gold', 'gothic-silver', 'cyber-milled', 'pearl-twist'];
+function edgeIndex(value) {
+  return Number.isInteger(value) && value >= 0 && value < edgeNames.length ? value : edgeNames.indexOf(value);
+}
+const defaultEdges = { fantasy: 0, otome: 1, cyber: 2, chibi: 3 };
+let edgeStyle = [qs.get('edge'), CARD_CONFIG.edgeStyle, defaultEdges[styleNames[styleIndex]]]
+  .map(edgeIndex).find(index => index >= 0);
+const RECORD = qs.get('record') === '1';
+const EMBED = qs.get('embed') === '1';
+const CHROME_OFF = qs.get('chrome') === '0';
+const REC_W = parseInt(qs.get('w') || '600', 10);
+const REC_H = parseInt(qs.get('h') || '900', 10);
+const INIT_EXPLODE = qs.get('explode') === '1';
+const INIT_BACK = qs.get('back') === '1';
+// One tier drives the plate, weapons, CNC seam, floor, frame and controls.
+const TIERS = [
+  { tag:'无',  hue:'',       base:'#94A3B8', light:'#CBD5E1', blade:'#E2E8F0', width:0 },
+  { tag:'N',   hue:'silver', base:'#BCD0E0', light:'#DEEBF5', blade:'#E5F0FA', width:3 },
+  { tag:'R',   hue:'green',  base:'#22CF90', light:'#6EFCCD', blade:'#CCFBEA', width:6 },
+  { tag:'SR',  hue:'blue',   base:'#347CFF', light:'#77B1FF', blade:'#C8E6FF', width:12 },
+  { tag:'SSR', hue:'purple', base:'#A555F6', light:'#D596FF', blade:'#F4D6FF', width:20 },
+  { tag:'UR',  hue:'gold',   base:'#AC723A', light:'#E7B677', blade:'#FAE4BF', width:25 },
+];
+for (const tier of TIERS) {
+  const rgb = hex => hex.slice(1).match(/../g).map(pair => parseInt(pair,16)/255);
+  tier.rgb = rgb(tier.base);
+  tier.bladeRgb = rgb(tier.blade);
+}
+function tierIndex(value, fallback = 0) {
+  const key = String(value).trim().toLowerCase();
+  if (key === 'none') return 0;
+  const idx = TIERS.findIndex((tier,i) => key === tier.tag.toLowerCase() || key === String(i));
+  return idx < 0 ? fallback : idx;
+}
+// URL hue is an initial seed only. Explicit rarity wins if both are supplied.
+const hueSeed = styleIndex === 1 ? TIERS.findIndex(tier => tier.hue === (qs.get('metalHue') || '').toLowerCase()) : -1;
+let rarityLevel = tierIndex(qs.get('rarity'), hueSeed > 0 ? hueSeed : tierIndex(CARD_CONFIG.defaultRarity,4));
+
+if (RECORD || EMBED || CHROME_OFF) document.getElementById('hud').classList.add('hidden');
+if (EMBED && !RECORD && !CHROME_OFF) document.getElementById('embedBar').classList.add('show');
+if (CHROME_OFF) {
+  const toastEl = document.getElementById('tierToast');
+  if (toastEl) toastEl.style.display = 'none';
+}
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: RECORD });
+if (!gl) {
+  document.getElementById('corsMsg').textContent = '当前浏览器不支持 WebGL2，无法渲染 3D 全息预览。';
+  document.getElementById('corsBanner').classList.add('show');
+  throw new Error('WebGL2 unavailable');
+}
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+// A bounded screen blend keeps highlight detail even when several effects overlap.
+const lightingGLSL = `
+uniform vec3 uTierColor;
+const vec3 silver = vec3(0.94,0.965,1.0);
+vec3 softAdd(vec3 base, vec3 light) {
+  vec3 energy = max(light, vec3(0.0));
+  return base + (1.0 - clamp(base, 0.0, 1.0)) * energy / (1.0 + energy);
+}
+`;
+const bgProg = prog(`#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.9999, 1.0);
+}`, `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uPhase;
+uniform vec2 uRes;
+uniform float uRarity;
+uniform float uStyle;
+uniform float uUpgrade;
+${lightingGLSL}
+out vec4 fragColor;
+float hash21(vec2 p){ p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.5); return fract(p.x * p.y); }
+
+void main() {
+  vec2 uv = (vUv - 0.5) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
+  float r = length(uv);
+  vec3 col = mix(vec3(0.060, 0.072, 0.132), vec3(0.015, 0.018, 0.036), smoothstep(0.05, 0.88, r));
+  float coolAura = exp(-length(uv - vec2(-0.18, -0.08)) * 2.9);
+  float warmAura = exp(-length(uv - vec2( 0.16,  0.14)) * 2.7);
+  vec3 c1 = mix(vec3(0.04,0.05,0.08),uTierColor,0.20);
+  vec3 c2 = mix(vec3(0.04,0.03,0.06),uTierColor,0.16);
+  vec3 ringColor = vec3(0.85, 0.72, 0.38);
+  if (uStyle == 1.0) {
+    // Black cyclorama. The mirror and its local light pool are drawn in world space.
+    vec3 key = uTierColor;
+    col = vec3(0.009,0.010,0.014) + silver * 0.036 * exp(-r*3.8);
+    col += key * 0.12 * exp(-length(vec2(uv.x, uv.y+0.38))*4.8);
+    if (uUpgrade > 0.005) {
+      float env = sin(uUpgrade * 3.141593);
+      float ring = exp(-abs(r - 0.16 - 0.82*uUpgrade)*35.0) + exp(-abs(r - 0.06 - 0.62*uUpgrade)*42.0);
+      float rays = pow(max(0.0,cos(atan(uv.y,uv.x)*12.0+uUpgrade*3.0)),6.0);
+      col = softAdd(col, key * env * (ring + rays * exp(-r*3.0)));
+    }
+    fragColor = vec4(col,1.0);
+    return;
+  } else if (uStyle == 2.0) {
+    col = vec3(0.065, 0.029, 0.19);
+    c1 = vec3(0.66, 0.16, 0.52);
+    c2 = vec3(0.16, 0.42, 0.72);
+    ringColor = vec3(1.0, 0.72, 0.94);
+  } else if (uStyle == 3.0) {
+    col = vec3(0.031, 0.009, 0.035);
+    c1 = vec3(0.45, 0.034, 0.10);
+    c2 = vec3(0.09, 0.08, 0.24);
+    ringColor = vec3(0.89, 0.46, 0.43);
+  }
+  col = softAdd(col, c1 * coolAura * 0.65);
+  col = softAdd(col, c2 * warmAura * 0.55);
+  // Subtle astrolabe halo ring in studio backdrop (shifts with rarity tier)
+  float bgAng = atan(uv.y, uv.x);
+  vec3 rCol = uTierColor;
+  vec3 activeRingCol = uRarity > 0.5 ? mix(ringColor, rCol, 0.68) : ringColor;
+  float ringBoost = 0.65 + 0.22*uRarity;
+  float ring = (exp(-abs(r - 0.42) * 52.0) * 0.16 + exp(-abs(r - 0.56) * 68.0) * 0.09) * ringBoost;
+  col = softAdd(col, activeRingCol * ring);
+  if (uRarity > 0.5) {
+    col = softAdd(col, rCol * exp(-r * 2.4) * (0.10 + 0.08 * uRarity));
+  }
+  // Dramatic studio-backdrop shockwave & radial rays on Upgrade button click (zero wash-out on card face!)
+  if (uUpgrade > 0.005) {
+    float env = sin(clamp(uUpgrade, 0.0, 1.0) * 3.1415926);
+    float w1 = exp(-abs(r - (0.16 + 0.82 * uUpgrade)) * 26.0) * env;
+    float w2 = exp(-abs(r - (0.06 + 0.62 * uUpgrade)) * 38.0) * env;
+    float rays = pow(max(0.0, cos(bgAng * 12.0 + uUpgrade * 3.0)), 6.0) * exp(-r * 2.6) * env;
+    float burst = exp(-r * 3.2) * (1.0 - smoothstep(0.0, 0.72, uUpgrade));
+    col = softAdd(col, mix(rCol, vec3(1.0), 0.35) * (w1 * 1.45 + w2 * 1.15 + rays * 0.95 + burst * 0.85));
+  }
+  for (int i = 0; i < 24; i++) {
+    float fi = float(i);
+    vec2 seed = vec2(hash21(vec2(fi, 1.3)), hash21(vec2(fi, 7.9)));
+    float ang = uPhase + fi * 1.618;
+    vec2 mp = (seed - 0.5) * vec2(1.15, 0.95) + vec2(cos(ang) * 0.035, sin(ang) * 0.045);
+    float d = length(uv - mp);
+    float tw = 0.45 + 0.55 * sin(uPhase * 2.0 + fi * 2.7);
+    vec3 mc = mod(fi, 3.0) < 1.0 ? vec3(0.45, 0.92, 1.0) : vec3(1.0, 0.84, 0.46);
+    if (uStyle > 0.5) mc = mix(ringColor, vec3(1.0), seed.y);
+    if (uStyle == 2.0) {
+      vec2 f = abs(uv - mp);
+      col = softAdd(col, mc * tw * exp(-min(f.x, f.y) * 700.0 - d * 85.0));
+    }
+    col = softAdd(col, mc * exp(-d * 135.0) * tw * 0.48);
+  }
+  fragColor = vec4(col, 1.0);
+}`);
+
+const cardProg = prog(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNorm;
+layout(location=2) in vec2 aUv;
+uniform mat4 uProj, uView, uModel;
+uniform vec3 uLocalCam;
+uniform float uZOffset;
+out vec2 vUv;
+out vec3 vWPos, vWNorm, vLocalPos, vLocalCam;
+void main() {
+  vec3 pos = aPos + vec3(0.0, 0.0, uZOffset);
+  vec4 wp = uModel * vec4(pos, 1.0);
+  vWPos = wp.xyz;
+  vWNorm = mat3(uModel) * aNorm;
+  vLocalPos = pos;
+  vLocalCam = uLocalCam;
+  vUv = aUv;
+  gl_Position = uProj * uView * wp;
+}`, `#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec3 vWPos, vWNorm, vLocalPos, vLocalCam;
+uniform sampler2D uPrint, uMask, uLight, uBg, uRepair, uRev, uFinish, uPhaseMap, uMidLayers, uBorderTex;
+uniform sampler2D uLaser;
+uniform bool uLaserLayout;
+uniform vec3 uArtFit;
+uniform vec2 uEye;
+uniform float uEdgeStyle;
+uniform mat4 uModel;
+uniform float uStyle;
+${lightingGLSL}
+uniform vec3 uAccentCool, uAccentWarm, uFaceProtect, uFaceProtect2;
+uniform float uPhase, uDepth, uHolo, uPart, uShadowStrength, uRarity, uSliceIndex, uExplode, uUpgrade;
+out vec4 fragColor;
+
+vec3 spectrum(float x) {
+  return 0.50 + 0.50 * cos(6.2831853 * (x + vec3(0.0, 0.33, 0.67)));
+}
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.5);
+  return fract(p.x * p.y);
+}
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+vec3 prismFacet(vec2 p) {
+  vec2 g = p * 9.5;
+  vec2 id = floor(g), f = fract(g);
+  float d1 = 8.0;
+  vec2 best = vec2(0.0);
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y));
+      vec2 h = vec2(hash21(id + o), hash21(id + o + 17.3));
+      vec2 diff = o + 0.18 + 0.64 * h - f;
+      float d = dot(diff, diff);
+      if (d < d1) { d1 = d; best = id + o; }
+    }
+  }
+  return vec3(hash21(best + 3.1) * 2.0 - 1.0, hash21(best + 9.7) * 2.0 - 1.0, hash21(best + 23.4));
+}
+float holoGlitter(vec2 uv, vec2 eye, float scale) {
+  vec2 g = uv * scale;
+  vec2 id = floor(g), f = fract(g) - 0.5;
+  float r1 = hash21(id);
+  float r2 = hash21(id + 19.37);
+  float ang = r1 * 6.2831853 + dot(eye, vec2(4.6, -3.8));
+  float spark = pow(max(0.0, 0.5 + 0.5 * cos(ang)), 8.0);
+  float crossStar = max(
+    exp(-abs(f.x) * 22.0) * exp(-abs(f.y) * 5.0),
+    exp(-abs(f.y) * 22.0) * exp(-abs(f.x) * 5.0)
+  );
+  float dotMask = max(1.0 - smoothstep(0.06, 0.42, length(f)), crossStar * 0.85);
+  return spark * dotMask * step(0.84, r2);
+}
+
+
+float portraitKeep(vec2 uv, vec3 face) {
+  if (face.z <= 0.05) return 1.0;
+  return smoothstep(0.115, 0.205, length((uv - face.xy) * vec2(1.03, 1.35)));
+}
+// Frame measurements follow the approved 756 x 1134 plate. The relief atlas
+// is static for each rank. Only the light transport and arcs animate per frame.
+uniform float uBorderTime, uRailWidth;
+uniform vec3 uBlade;
+vec4 qualityAura() {
+  vec2 p = vLocalPos.xy * 700.0;
+  float outside = sdRoundedBox(p,vec2(378.0,567.0),31.5);
+  vec2 uv = vec2(vUv.x, 1.0-vUv.y);
+  vec4 metal = texture(uBorderTex,uv);
+  if (outside <= 0.0) discard;
+  float z = outside - (10.0 + uRailWidth * 0.5);
+  float turn = atan(p.y,p.x) / 6.2831853;
+  float breath = 0.5 + 0.5*sin(2.0*uBorderTime);
+  float waveY = mix(-567.0,567.0,min(1.0,uUpgrade*1.25));
+  float wave = exp(-abs(p.y-waveY)*0.019) * smoothstep(0.0,0.12,uUpgrade)
+             * (1.0-smoothstep(0.74,0.90,uUpgrade)) * smoothstep(310.0,370.0,abs(p.x));
+  float shine = wave * 0.93;
+  if (uRarity < 1.5) {
+    metal.rgb *= 0.84 + 0.12*breath;
+  } else {
+    float count = min(uRarity-1.0,3.0);
+    float head = fract(turn*count-uBorderTime*0.26+0.5)-0.5;
+    float beam = exp(-abs(head)*(head>0.0 ? 90.0 : 11.0));
+    shine += beam * (0.50 + 0.25*breath);
+    if (uRarity >= 3.0) {
+      float reverse = abs(fract(turn+uBorderTime*0.19)-0.5);
+      shine += exp(-reverse*24.0)*step(z,0.0)*0.79;
+    }
+  }
+  float rail = exp(-abs(abs(z)-uRailWidth*0.38)*0.29);
+  float crest = shine*rail;
+  float ornament = smoothstep(535.0,565.0,abs(p.y)) * (1.0-smoothstep(55.0,114.0,abs(p.x)));
+  crest *= 1.0-ornament;
+  if (uRarity >= 4.0) {
+    float ignition = smoothstep(0.0,0.04,uUpgrade)*(1.0-smoothstep(0.09,0.52,uUpgrade));
+    crest += exp(-length(p+vec2(0,595))*0.082)*(0.16+0.34*breath+ignition);
+  }
+  metal.rgb = mix(metal.rgb,uBlade*metal.a,min(1.0,crest));
+  if (uRarity == 5.0) {
+    // A closed zigzag filament with angular knots and a warm, narrow corona.
+    float knot = fract(turn)*352.0;
+    float tick = floor(uBorderTime*15.0);
+    vec2 seed = vec2(floor(knot),tick);
+    float h = hash21(seed), k = hash21(vec2(mod(seed.x+1.0,352.0),tick));
+    float jitter = mix(h*h*h,k*k*k,fract(knot));
+    float arcDist = abs(z - 17.0 - 30.0*jitter);
+    float arc = exp(-arcDist*0.62);
+    float halo = exp(-arcDist*0.13);
+    vec3 bolt = mix(vec3(0.94,0.53,0.19),uBlade,smoothstep(0.04,0.5,arc));
+    float alpha = min(1.0,arc*1.26+halo*0.27) * (1.0-ornament);
+    metal = mix(metal,vec4(bolt,1.0),alpha);
+  }
+  if (uRarity >= 3.0) {
+    float cells = uRarity*24.0;
+    float lane = fract(turn-uBorderTime*0.018)*cells;
+    vec2 id = vec2(floor(lane),uRarity);
+    float offset = 11.0+hash21(id)*41.0;
+    vec2 q = abs(vec2((fract(lane)-0.5)*3700.0/cells,z-offset));
+    float pulse = 0.5+0.5*sin(3.8*uBorderTime+hash21(id+4.3)*6.28318);
+    float star = exp(-length(q)*0.52)+exp(-min(q.x,q.y)*1.35-length(q)*0.18);
+    metal = mix(metal,vec4(uBlade,1.0),min(1.0,star*pulse)*(1.0-ornament));
+  }
+  if (metal.a < 0.004) discard;
+  return metal;
+}
+
+// One repeat of the relief in unwrapped perimeter / thickness coordinates.
+float edgeRelief(vec2 uv) {
+  float y = uv.y * 2.0 - 1.0;
+  float x = fract(uv.x) * 2.0 - 1.0;
+  float rail = exp(-abs(abs(y) - 0.70) * 24.0);
+  float diamond = 1.0 - smoothstep(0.23, 0.40, abs(x) * 1.7 + abs(y));
+  float field = 1.0 - smoothstep(0.52, 0.65, abs(y));
+  if (uEdgeStyle == 0.0) {
+    float arch = 0.54 * (1.0 - pow(abs(x), 0.72));
+    float tracery = exp(-abs(abs(y) - arch) * 16.0);
+    float stud = exp(-length(vec2((abs(x) - 0.94) * 1.7,y)) * 10.0);
+    return rail + field * (tracery * 0.79 + diamond * 0.92 + stud);
+  }
+  if (uEdgeStyle == 1.0) {
+    float vine = 0.38 * cos(x * 3.141593);
+    float thorn = abs(abs(x) - 0.31) + abs(abs(y) - 0.35 + (abs(x) - 0.31) * 2.3);
+    float weave = exp(-abs(abs(y) - abs(vine)) * 16.0) + 0.82 * exp(-thorn * 10.0);
+    float moon = length(vec2((abs(x)-0.97)*1.7, y));
+    float teeth = (0.5 + 0.5*cos(x*37.6991)) * exp(-abs(abs(y)-0.83)*15.0);
+    return rail * 0.75 + teeth * 0.56 + field * (weave * 0.8 + diamond + exp(-abs(moon-0.16)*20.0));
+  }
+  if (uEdgeStyle == 2.0) {
+    float slot = abs(fract(uv.x * 4.0 + 0.32 * abs(y)) - 0.5);
+    float cut = (1.0-smoothstep(0.12,0.26,slot)) * smoothstep(0.13,0.20,abs(y));
+    return rail + field * (0.76 - cut * 0.67) + 0.16 * cos(uv.x*100.531) * (1.0-field);
+  }
+  return 0.52 + 0.37 * cos(6.283185*(uv.x + y * 0.38)) + 0.21*rail;
+}
+vec3 edgeMetal() {
+  vec2 uv = vec2(vUv.x * 60.0, vUv.y);
+  float y = abs(vUv.y * 2.0 - 1.0);
+  float detail = 1.0 - smoothstep(0.18, 0.50, max(fwidth(uv.x), fwidth(uv.y)));
+  float relief = mix(0.4,edgeRelief(uv),detail);
+  vec2 du = vec2(0.012,0.0), dv = vec2(0.0,0.018);
+  vec2 slope = vec2(edgeRelief(uv+du)-edgeRelief(uv-du), edgeRelief(uv+dv)-edgeRelief(uv-dv));
+  vec3 N = normalize(vWNorm);
+  vec2 axis = normalize(vLocalPos.xy - clamp(vLocalPos.xy,vec2(-0.495,-0.765),vec2(0.495,0.765)));
+  vec3 T = normalize(mat3(uModel) * vec3(-axis.y,axis.x,0.0));
+  vec3 B = normalize(cross(N,T));
+  N = normalize(N - (T*slope.x*0.86 + B*slope.y)*detail*(1.0-smoothstep(0.86,1.0,y)));
+  vec3 V = normalize(mat3(uModel)*(vLocalCam-vLocalPos));
+  vec3 R = reflect(-V,N);
+  float rail = exp(-abs(y-0.70)*25.0);
+  float stripe = exp(-abs(R.x+0.30*R.y-0.12)*6.0) + 0.76*exp(-abs(R.x+0.6)*11.0);
+  float key = pow(max(0.0,dot(R,normalize(vec3(-0.36,0.54,0.76)))),18.0);
+  float light = 0.44 + 0.26 * R.y + 0.14 * cos(6.0*R.x+R.y*3.0) + stripe*0.38;
+  float raised = smoothstep(0.06,0.85,relief);
+  vec3 alloy = vec3(0.97,0.64,0.19), hollow = vec3(0.20,0.085,0.024);
+  vec3 shine = vec3(1.0,0.91,0.61);
+  if (uEdgeStyle == 1.0) {
+    alloy = vec3(0.82,0.86,0.97);
+    hollow = vec3(0.065,0.055,0.11);
+    shine = mix(vec3(0.78,0.86,1.0),vec3(1.0,0.71,0.88),smoothstep(0.15,0.84,R.y));
+  } else if (uEdgeStyle == 2.0) {
+    alloy = vec3(0.46,0.60,0.78);
+    hollow = vec3(0.027,0.047,0.084);
+    shine = vec3(0.64,0.87,1.0);
+    light += 0.065 * (hash21(floor(uv*vec2(14.0,65.0)))-0.5);
+  } else if (uEdgeStyle == 3.0) {
+    float twist = 0.5+0.5*sin(6.283185*(uv.x+vUv.y*0.76));
+    alloy = mix(vec3(1.0,0.62,0.74),vec3(0.50,0.96,0.87),twist);
+    hollow = vec3(0.78,0.43,0.56);
+    shine = vec3(1.0,0.91,0.83);
+    light = 0.55 + 0.46 * light;
+  }
+  float bevel = smoothstep(0.76,0.94,y);
+  vec3 metal = mix(hollow,alloy,max(raised,bevel)*0.91) * (0.41+light*0.76);
+  metal = softAdd(metal,shine*(stripe*0.53+key+rail*0.84+bevel*0.22)*(0.31+0.69*raised));
+  if (uEdgeStyle == 2.0 && uStyle == 1.0) {
+    float mirror = 0.48 + 0.46 * smoothstep(-0.3,0.6,R.y + stripe);
+    vec3 titanium = silver * (0.046 + 0.28 * raised * light);
+    metal = mix(titanium, silver * mirror, max(bevel,rail));
+    metal = softAdd(metal, uTierColor * exp(-y*32.0) * 2.5);
+  } else if (uEdgeStyle == 2.0) metal = softAdd(metal,vec3(0.04,0.86,1.0)*exp(-y*29.0)*3.5);
+  return metal;
+}
+
+// A pair of luminance derivatives at a fixed mip tracks the relief even as
+// the printed plate gets foreshortened. Keep the brushed substrate flat.
+vec2 reliefSlope(sampler2D source, vec2 uv) {
+  vec2 stepUV = 5.0 / vec2(textureSize(source,0));
+  vec3 dx = textureLod(source,uv+vec2(stepUV.x,0),3.3).rgb - textureLod(source,uv-vec2(stepUV.x,0),3.3).rgb;
+  vec3 dy = textureLod(source,uv+vec2(0,stepUV.y),3.3).rgb - textureLod(source,uv-vec2(0,stepUV.y),3.3).rgb;
+  vec3 weights = vec3(0.27,0.61,0.12);
+  return vec2(dot(dx,weights),-dot(dy,weights));
+}
+vec3 titaniumFinish(vec3 ink, vec2 uv, float facet, float trim, float tangent) {
+  float peak = max(ink.r,max(ink.g,ink.b));
+  float chroma = peak - min(ink.r,min(ink.g,ink.b));
+  float luma = dot(ink,vec3(0.27,0.61,0.12));
+  float paint = smoothstep(0.21,0.62,chroma) * smoothstep(0.24,0.66,peak);
+  vec2 p = (uv - 0.5) * vec2(1.0,1.5);
+  bool reverse = uPart == 1.0;
+  vec2 slope = reverse ? reliefSlope(uRev,uv) : reliefSlope(uPrint,uv);
+  float cut = clamp(facet + trim,0.0,1.0);
+  float grain = hash21(floor(vec2(uv.x*13.0,(uv.y+uv.x*0.023)*1060.0))) - 0.5;
+  vec2 tilt = vec2(reverse ? -uEye.x : uEye.x,uEye.y);
+  vec3 normal = normalize(vec3(-0.44*slope*cut + p*vec2(0.24,-0.17) + vec2(0.0,grain*0.016),1.0));
+  vec3 ray = reflect(normalize(vec3(p*vec2(0.45,-0.45)-tilt, -max(0.20,abs(vLocalCam.z)/length(vLocalCam)))),normal);
+  // Reflected strip lights, separated by a black flag. Adjacent metal facets
+  // alternately pick up the source or the flag as their normals turn.
+  float a = ray.x - 0.38*ray.y + 0.13*sin(uPhase) - 0.12;
+  float b = ray.y + 0.22*ray.x - 0.23*cos(uPhase) + 0.09;
+  float strip = 1.0 - smoothstep(0.028,0.12,abs(a));
+  float stripEdge = exp(-abs(a+0.094)*87.0);
+  float flag = 1.0 - smoothstep(0.04,0.15,abs(a-0.16));
+  float ceiling = exp(-abs(b)*17.0) + 0.74*exp(-abs(b-0.045)*86.0);
+  float bounce = exp(-abs(ray.x+0.52*ray.y+0.44)*13.0);
+  float sheen = smoothstep(0.11,0.78,luma);
+  float value = luma*(0.74+0.24*cut) + 0.07*sheen - 0.023*(1.0-sheen);
+  value *= 1.0 - cut*(0.47*flag+0.17*(1.0-ceiling));
+  value += (0.008+0.035*cut+0.04*ceiling)*grain;
+  vec3 metal = silver * clamp(value,0.014,0.97);
+  vec3 key = uTierColor;
+  vec3 enamel = mix(key,silver,0.58*smoothstep(0.77,1.0,luma));
+  metal = mix(metal,enamel * peak,paint);
+  float polish = cut * smoothstep(0.045,0.47,luma) * (1.0-0.52*paint);
+  float spec = (1.24*strip + 0.89*stripEdge + 0.84*ceiling) * (0.024+polish*(0.82+0.36*tangent));
+  float accent = (0.15*facet+paint+trim) * (0.48*bounce+0.23*stripEdge) + trim*0.07;
+  metal = softAdd(metal,(silver*spec + key*accent)*uHolo);
+
+  // Laminate above the relief: one broad oblique reflection, a slim secondary
+  // source and a warm/cool spectral split visible only along grazing margins.
+  float foot = smoothstep(0.26,0.76,p.y);
+  float border = smoothstep(0.24,0.54,max(abs(p.x),abs(p.y)*0.68));
+  float streak = p.x + (0.56+0.20*tilt.y)*p.y + 0.72*tilt.x - 0.27*tilt.y + 0.13*sin(uPhase-1.1);
+  float focus = exp(-abs(streak)*10.0);
+  float crossLight = p.x - p.y*0.41 - 0.21*tilt.x + 0.54*tilt.y + 0.07*cos(uPhase*2.0);
+  float secondary = exp(-abs(abs(crossLight)-0.25)*23.0);
+  float dispersion = streak+0.038*sin(4.0*p.y+uPhase);
+  vec3 fringe = spectrum(3.9*dispersion + 0.12);
+  float edge = exp(-abs(dispersion)*5.8) * border;
+  vec3 reflection = key * (edge*0.53 + 0.26*foot*foot + 0.25*secondary*border);
+  reflection += 0.37 * edge * fringe * (0.36 + 0.64*abs(cos(uPhase+tilt.x*2.0)));
+  reflection += silver * (focus * foot*foot * (1.82 + 0.74*grain) + 0.22*secondary*secondary*border);
+  reflection *= (1.0-0.60*facet) * (1.0-0.4*sheen);
+  return softAdd(metal,reflection * uHolo);
+}
+
+void main() {
+  if (uPart == 4.0) {
+    fragColor = qualityAura();
+    return;
+  }
+  // 0. Card thickness metallic bevel edge
+  if (uPart > 1.5 && uPart < 2.5) {
+    fragColor = vec4(edgeMetal(),1.0);
+    return;
+  }
+
+  vec2 st = vUv;
+  vec2 p = (st - 0.5) * vec2(1.0, 1.5);
+  float u = dot(p, vec2(0.84, -0.54)) + dot(uEye, vec2(1.42, 0.95));
+  float v = dot(p, vec2(0.54,  0.84)) + dot(uEye, vec2(-0.82, 1.28));
+
+  float beam1 = exp2(-pow((u - 0.06) * 4.4, 2.0));
+  float beam2 = 0.72 * exp2(-pow((u + 0.56) * 5.8, 2.0));
+  float beam3 = 0.55 * exp2(-pow((u - 0.62) * 6.2, 2.0));
+  float beam = beam1 + beam2 + beam3;
+  vec3 rainbow = spectrum(1.38 * u + 0.44 * v + 0.15);
+  vec3 rainbowFine = spectrum(3.1 * u - 1.2 * v + 0.42);
+
+  // 1. Museum-grade Vintage Black-Gold Anisotropic Gilded Card Back (REF 02)
+  if (uPart > 0.5 && uPart < 1.5) {
+    vec2 buv = vec2(uStyle == 1.0 ? st.x : 1.0 - st.x, 1.0 - st.y);
+    vec3 ink = texture(uRev, buv).rgb;
+    vec4 fin = texture(uFinish, buv);
+    vec2 suv = buv - uEye * vec2(0.065, 0.045);
+    float slash = texture(uFinish, clamp(suv, vec2(0.0), vec2(1.0))).r;
+    float bone = min(1.0, fin.g * 2.0);
+    float eyeGlow = max(0.0, fin.g * 2.0 - 1.0);
+    float exposed = 1.0 - bone;
+
+    // Deep velvet obsidian darkening in recessed card heart so gilded hairlines pop
+    vec2 heartP = (buv - 0.5) * vec2(1.0, 1.5);
+    float velvetVignette = smoothstep(0.18, 0.85, length(heartP));
+    float microSuede = (hash21(floor(buv * vec2(420.0, 630.0))) - 0.5) * 0.025 * exposed;
+    vec3 col = ink * (0.94 + 0.08 * bone - 0.10 * velvetVignette * exposed) + microSuede;
+
+    // Anisotropic hot-stamped gold foil glint along fine filigree tangents
+    vec2 tanDir = normalize((fin.ba - 0.5) * 2.0 + vec2(0.0008, 0.0005));
+    vec2 lightDir = normalize(vec2(cos(uPhase * 0.85) + uEye.x * 1.4, sin(uPhase * 0.85) + uEye.y * 1.4));
+    float aniso = pow(abs(dot(tanDir, lightDir)), 5.0);
+    float foilSweep = exp2(-pow((u - 0.05) * 5.2, 2.0)) + 0.65 * exp2(-pow((u + 0.48) * 6.4, 2.0));
+    if (uStyle > 0.5) {
+      vec3 tint = vec3(0.65, 0.86, 1.0);
+      vec3 gleam = vec3(0.25, 0.72, 1.0);
+      float band = exp(-abs(u + 0.35 * sin(uPhase)) * 7.2);
+      if (uStyle == 1.0) {
+        float central = 1.0-smoothstep(0.018,0.034,length(heartP));
+        float fold = 0.84 + 0.12 * sin(buv.y * 85.0 - uEye.x * 5.0 + buv.x * 9.0);
+        vec3 plate = titaniumFinish(ink * fold + silver * bone * 0.04, buv, bone, slash*bone*0.35, aniso);
+        vec3 core = mix(uTierColor, silver, 0.28+0.22*sin(uPhase));
+        fragColor = vec4(mix(plate,core,central*smoothstep(0.25,0.82,bone)),1.0);
+        return;
+      } else if (uStyle == 2.0) {
+        tint = vec3(1.0, 0.65, 0.72);
+        gleam = vec3(0.45, 1.0, 0.87);
+        col = ink;
+      } else {
+        tint = vec3(1.0, 0.64, 0.54);
+        gleam = vec3(0.90, 0.29, 0.35);
+        col = softAdd(col, exposed * vec3(0.066, 0.004, 0.014) * velvetVignette);
+      }
+      vec3 shine = tint * bone * (0.08 + 0.36 * aniso + 0.43 * band);
+      shine = softAdd(shine, gleam * slash * (0.07 + 0.33 * band) + tint * eyeGlow * (0.52 + 0.18 * sin(uPhase * 2.0)));
+      col = softAdd(col, shine * uHolo * (1.0 - 0.74 * ink));
+      fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      return;
+    }
+    vec3 champagneGold = vec3(1.0, 0.87, 0.50);
+    vec3 warmGold = vec3(0.98, 0.72, 0.24);
+    col = softAdd(col, mix(warmGold, champagneGold, 0.55) * bone * (0.18 + 0.72 * aniso + 0.68 * foilSweep) * uHolo);
+    col = softAdd(col, mix(champagneGold, rainbowFine, 0.28) * bone * holoGlitter(buv, uEye, 64.0) * 0.85 * uHolo);
+
+    // Subtle hidden celestial shimmer across velvet background
+    vec3 backAura = mix(uAccentCool, champagneGold, 0.62);
+    col = softAdd(col, backAura * slash * exposed * (0.14 + 0.34 * beam) * uHolo);
+
+    // Breathing celestial core crystal & thin gilded outer edge rim
+    col = softAdd(col, mix(uAccentCool, champagneGold, 0.45) * eyeGlow * (0.85 + 0.35 * sin(uPhase * 2.0)));
+    float dEdge = abs(sdRoundedBox(heartP, vec2(0.478, 0.728), 0.042));
+    col = softAdd(col, champagneGold * exp(-dEdge * 145.0) * (0.45 + 0.55 * foilSweep));
+    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  // 2. Real 3D Exploded 5-Layer Plane Rendering (REF 01: L1..L5 stacked glass planes)
+  if (uPart > 2.5) {
+    vec2 baseUv = vec2(st.x, 1.0 - st.y);
+    vec4 m = texture(uMask, baseUv);
+    vec4 mid = texture(uMidLayers, baseUv);
+    vec4 lgt = texture(uLight, baseUv);
+    vec2 pc = (baseUv - 0.5) * vec2(1.0, 1.5);
+    float dBox = sdRoundedBox(pc, vec2(0.486, 0.736), 0.040);
+    float borderHairline = exp(-abs(dBox) * 140.0);
+    vec3 glassRim = mix(vec3(0.98, 0.82, 0.40), vec3(0.48, 0.88, 1.0), uSliceIndex * 0.22);
+
+    vec3 col = vec3(0.0);
+    float alpha = 0.0;
+    if (uSliceIndex < 0.5) {
+      // L1: Clean Deep Backdrop
+      col = texture(uBg, baseUv).rgb;
+      col = softAdd(col, mix(uAccentCool, rainbow, 0.65) * max(lgt.r, 0.18) * (0.035 + 0.10 * beam) * uHolo);
+      alpha = 0.98;
+    } else if (uSliceIndex < 1.5) {
+      // L2: Mid-Far Celestial Rings / Clouds / Atmospheric Bands
+      vec3 bgc = texture(uBg, baseUv).rgb;
+      float l2 = mid.r;
+      col = mix(bgc * 1.25 + uAccentCool * 0.28, mix(uAccentWarm, rainbow, 0.45), 0.32);
+      alpha = clamp(l2 * 0.92 + 0.05, 0.0, 0.95);
+    } else if (uSliceIndex < 2.5) {
+      // L3: Mid-Near Environmental Glow / Silhouette Aura
+      float l3 = mid.g;
+      col = mix(texture(uPrint, baseUv).rgb * 1.15, mix(uAccentWarm, uAccentCool, 0.45), 0.42);
+      alpha = clamp(l3 * 0.90 + 0.04, 0.0, 0.92);
+    } else if (uSliceIndex < 3.5) {
+      // L4: Floating Hero Character Cutout
+      col = texture(uRepair, baseUv).rgb;
+      col = softAdd(col, mix(uAccentWarm, rainbow, 0.55) * pow(clamp(lgt.g, 0.0, 1.0), 2.4) * m.r * (0.06 + 0.30 * beam) * uHolo);
+      alpha = clamp(m.r * (1.0 - m.a * 0.85), 0.0, 1.0);
+    } else {
+      // L5: Pop-out Foreground Weapon + Stardust Particles + Locked Outer Frame + Quality Border
+      float dust = mid.b;
+      float fgMask = clamp(max(max(m.g, m.b), m.a), 0.0, 1.0);
+      vec3 fgCol = texture(uPrint, baseUv).rgb;
+      vec3 dustCol = mix(vec3(1.0, 0.94, 0.72), rainbowFine, 0.45) * (1.1 + 0.6 * beam);
+      col = mix(dustCol, fgCol, fgMask);
+      col = softAdd(col, mix(uAccentCool, rainbow, 0.70) * m.g * (0.14 + 0.52 * beam) * uHolo);
+      alpha = clamp(max(fgMask, dust * 0.95), 0.0, 1.0);
+    }
+    // Crisp glowing golden glass-plane frame so every layer reads cleanly in 3D space
+    if (uStyle == 1.0) {
+      col = titaniumFinish(col,baseUv,max(m.r,m.g),m.a,lgt.g);
+      glassRim = uTierColor;
+    }
+    if (uStyle == 2.0) glassRim = vec3(1.0, 0.65, 0.82);
+    if (uStyle == 3.0) glassRim = vec3(1.0, 0.67, 0.57);
+    if (uSliceIndex >= 3.0) {
+      float keep = min(portraitKeep(baseUv, uFaceProtect), portraitKeep(baseUv, uFaceProtect2));
+      if (uSliceIndex == 3.0) col = mix(texture(uRepair, baseUv).rgb, col, keep);
+      if (uSliceIndex == 4.0) alpha *= keep;
+    }
+    col = softAdd(col, glassRim * borderHairline * 0.95);
+    alpha = max(alpha, borderHairline * 0.92);
+    if (alpha < 0.03) discard;
+    fragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+    return;
+  }
+
+  // 3. Normal Unified 5-Layer True Depth Shadow-Box Front Shader
+  vec2 baseUv = vec2(st.x, 1.0 - st.y);
+  vec3 viewDir = normalize(vLocalCam - vLocalPos);
+  vec2 raySlope = vec2(-viewDir.x, viewDir.y) / max(viewDir.z, 0.42);
+  vec2 rayUv = raySlope * vec2(1.0, 0.667) * uDepth;
+
+  // 6 distinct Z planes: L1 deep bg -> L2 cloud/ring -> L3 mid aura -> L4 hero -> L5 weapon/stardust -> L6 locked frame
+  vec2 uvL1     = clamp((baseUv - 0.5) * 0.90 + 0.5 + rayUv * 0.108, vec2(0.002), vec2(0.998));
+  // The cutout and the laser plate have distinct depths and roughness.
+  if (uStyle == 1.0 && uLaserLayout) {
+    // Independent sampling footprints: the print and engraved lines stay in
+    // focus, while only the reflected environment and cast shadow are diffuse.
+    vec2 art = (baseUv - uArtFit.xy) / uArtFit.z + 0.5 + rayUv*0.012;
+    vec2 sampleUv = clamp(art,0.002,0.998);
+    vec4 mask = texture(uMask,sampleUv,-0.48);
+    float silhouette = smoothstep(0.13,0.87,max(mask.r,mask.g) * (1.0-mask.a));
+    float inBounds = step(max(abs(art.x-0.5),abs(art.y-0.5)),0.5);
+    silhouette *= inBounds;
+    vec3 plate = texture(uBg,uvL1,1.35).rgb;
+    vec2 px = 1.0 / vec2(textureSize(uLaser,0));
+    vec3 etch = texture(uLaser,baseUv,-0.38).rgb;
+    vec2 lip = texture(uLaser,baseUv-px*vec2(1.7,2.4),-0.38).rg;
+    float engraving = mix(max(etch.r,etch.g),smoothstep(0.035,0.90,max(etch.r,etch.g)),0.46);
+    float undercut = max(lip.r,lip.g);
+    float wall = exp(-abs(sdRoundedBox(p,vec2(0.477,0.729),0.034))*340.0);
+    vec3 substrate = titaniumFinish(plate,baseUv,0.0,wall,0.0);
+    // The matte underprint sits behind the silver lettering. Keep its relief
+    // broad so the small etched outlines remain the sharpest part of the stack.
+    vec2 emblemUv = (baseUv - vec2(0.69,0.433))*vec2(2.42,3.63) + 0.5 + rayUv*0.042;
+    vec3 emblem = textureLod(uRev,clamp(emblemUv,0.0,1.0),3.7).rgb;
+    float vignette = 1.0 - smoothstep(0.22,0.48,length(emblemUv-0.5));
+    vec3 accent = uTierColor;
+    substrate = softAdd(substrate,accent*emblem.g*vignette*0.56);
+    float floorLight = smoothstep(0.61,0.91,baseUv.y);
+    vec3 enamel = vec3(0.027,0.029,0.037) + accent * 0.28 * floorLight;
+    substrate = mix(substrate,enamel,etch.b);
+    // Contact shadow hugs the silhouette. A second much softer shadow drifts
+    // with the eye across the recessed plate, without touching the cutout.
+    vec2 shadowUv = sampleUv - vec2(0.012,0.020) + rayUv*0.016;
+    vec2 contact = textureLod(uMask,sampleUv-vec2(0.003,0.005),2.6).rg;
+    vec2 penumbra = textureLod(uMask,shadowUv,5.25).rg;
+    substrate *= 1.0 - inBounds*(0.39*max(contact.r,contact.g)+0.48*max(penumbra.r,penumbra.g));
+    float facet = 0.5 + 0.5*sin(p.x*11.0+uEye.x*6.0+uPhase);
+    float glint = exp(-abs(p.x+0.38*p.y+uEye.x)*21.0);
+    float polish = uRarity == 5.0 ? 0.045+0.16*facet : 0.12+0.26*facet;
+    vec3 alloy = mix(silver,mix(accent,silver,polish),etch.g);
+    vec3 inlay = alloy * (0.78+0.20*facet);
+    inlay = softAdd(inlay,silver*(glint+0.45*(1.0-undercut)));
+    substrate = mix(substrate*(1.0-0.79*undercut),inlay,engraving);
+
+    vec3 ink = texture(uPrint,sampleUv,-0.42).rgb;
+    float keep = min(portraitKeep(sampleUv,uFaceProtect),portraitKeep(sampleUv,uFaceProtect2));
+    vec3 object = titaniumFinish(ink,sampleUv,1.0,0.0,texture(uLight,sampleUv).g);
+    vec3 shoulder = texture(uPrint,sampleUv,1.35).rgb;
+    float detail = dot(ink-shoulder,vec3(0.27,0.61,0.12));
+    float mid = dot(ink,vec3(0.27,0.61,0.12));
+    object = softAdd(object,silver * (0.41*mid*(1.0-mid) + 0.15*smoothstep(0.38,0.89,mid)));
+    object = mix(ink,clamp(object + 0.26*detail,0.0,1.0),keep);
+    fragColor = vec4(mix(substrate,object,silhouette),1.0);
+    return;
+  }
+  vec2 uvL2     = clamp((baseUv - 0.5) * 0.93 + 0.5 + rayUv * 0.068, vec2(0.002), vec2(0.998));
+  vec2 uvL3     = clamp((baseUv - 0.5) * 0.96 + 0.5 + rayUv * 0.042, vec2(0.002), vec2(0.998));
+  vec2 uvFig    = clamp(baseUv + rayUv * 0.018, vec2(0.002), vec2(0.998));
+  vec2 uvWeapon = clamp(baseUv - rayUv * 0.012, vec2(0.002), vec2(0.998));
+  vec2 uvDust   = clamp(baseUv - rayUv * 0.028 + vec2(0.006 * sin(uPhase), 0.008 * cos(uPhase * 0.7)), vec2(0.002), vec2(0.998));
+  vec2 uvFrame  = baseUv;
+  vec2 uvFrameWall = clamp(baseUv - rayUv * 0.024 + vec2(0.005, 0.007), vec2(0.002), vec2(0.998));
+
+  vec4 mFig    = texture(uMask, uvFig);
+  vec4 mWeapon = texture(uMask, uvWeapon);
+  vec4 mFrame  = texture(uMask, uvFrame);
+  vec4 midL2   = texture(uMidLayers, uvL2);
+  vec4 midL3   = texture(uMidLayers, uvL3);
+  vec4 midL5   = texture(uMidLayers, uvDust);
+
+  float aFig    = mFig.r;
+  float aWeapon = mWeapon.g;
+  float aChips  = mWeapon.b;
+  float aFrame  = mFrame.a;
+
+  // L1: Deep recessed clean backdrop + concentric laser etching & prism facets
+  vec3 col = texture(uBg, uvL1).rgb;
+  float bgLight = max(texture(uLight, uvL1).r, 0.24);
+  vec3 cut = prismFacet((uvL1 - 0.5) * vec2(1.0, 1.5));
+  float facetFlash = exp2(-pow((v + 0.72 * cut.x) * 5.2, 2.0)) + 0.75 * exp2(-pow((u - 0.14 + 0.55 * cut.y) * 6.5, 2.0));
+  float rBg = length((uvL1 - vec2(0.50, 0.58)) * vec2(1.0, 1.5));
+  float laserEtch = 0.5 + 0.5 * cos(6.2831853 * (78.0 * rBg + uEye.x * 1.4));
+  vec3 bgRainbow = spectrum(1.55 * u + 0.48 * v + 0.34 * cut.z + 0.35 * rBg);
+  float darkBg = 1.0 - smoothstep(0.16, 0.64, dot(col, vec3(0.299, 0.587, 0.114)));
+  if (uStyle == 1.0) bgRainbow = silver;
+  if (uStyle == 2.0) bgRainbow = mix(vec3(1.0, 0.65, 0.89), bgRainbow, 0.38);
+  if (uStyle == 3.0) bgRainbow = vec3(0.45, 0.22, 0.24);
+  col = softAdd(col, mix(uAccentCool, bgRainbow, 0.78) * darkBg * bgLight * (0.045 + 0.13 * beam + 0.075 * facetFlash + 0.04 * laserEtch * beam) * uHolo);
+
+  // L2: Mid-far floating clouds / star-ring parallax layer (casts subtle depth contrast over L1)
+  float aL2 = midL2.r * (1.0 - aFrame);
+  vec3 l2Tint = mix(texture(uBg, uvL2).rgb + uAccentCool * 0.04, mix(uAccentWarm, rainbow, 0.45), 0.22);
+  col = mix(col, l2Tint, aL2 * 0.16);
+  col = softAdd(col, mix(uAccentCool, rainbowFine, 0.62) * aL2 * darkBg * (0.015 + 0.06 * beam) * uHolo);
+
+  // L3: Mid-near environmental aura & soft 3D floating drop shadow cast onto L1/L2
+  vec2 figShUv = clamp(uvFig - rayUv * 0.024 + vec2(-0.018, 0.024), vec2(0.002), vec2(0.998));
+  float figSh = 0.0;
+  figSh += max(texture(uMask, figShUv).r, texture(uMask, figShUv).g) * 0.40;
+  figSh += max(texture(uMask, clamp(figShUv + vec2(0.010, 0.006), vec2(0.002), vec2(0.998))).r,
+               texture(uMask, clamp(figShUv + vec2(0.010, 0.006), vec2(0.002), vec2(0.998))).g) * 0.30;
+  figSh += max(texture(uMask, clamp(figShUv + vec2(-0.008, -0.008), vec2(0.002), vec2(0.998))).r,
+               texture(uMask, clamp(figShUv + vec2(-0.008, -0.008), vec2(0.002), vec2(0.998))).g) * 0.30;
+  col *= (1.0 - figSh * uShadowStrength * min(1.35, uDepth));
+
+  float aL3 = midL3.g * (1.0 - aFrame);
+  col = softAdd(col, mix(uAccentWarm, uAccentCool, 0.42) * aL3 * (0.05 + 0.09 * beam) * (0.7 + 0.3 * uHolo));
+
+  // L4: Crisp floating hero character plate (repair.png)
+  vec3 figCol = texture(uRepair, uvFig).rgb;
+  col = mix(col, figCol, aFig);
+
+  // L5a: Pop-out foreground weapon / attack FX + shadow onto hero
+  vec3 weaponCol = texture(uPrint, uvWeapon).rgb;
+  float weaponSh = texture(uMask, clamp(uvWeapon - rayUv * 0.018 + vec2(0.006, 0.007), vec2(0.002), vec2(0.998))).g * (1.0 - aWeapon);
+  col *= (1.0 - weaponSh * 0.30);
+  col = mix(col, weaponCol, aWeapon);
+  col = mix(col, weaponCol, aChips * (1.0 - aFrame));
+
+  // L5b: Drifting foreground stardust & bokeh motes hovering above hero
+  vec3 uncoated = col;
+  float dustVal = midL5.b * (1.0 - aFrame);
+  float dustTwinkle = 0.62 + 0.38 * sin(uPhase * 2.0 + uvDust.x * 18.0 + uvDust.y * 24.0);
+  col = softAdd(col, mix(vec3(1.0, 0.95, 0.78), rainbowFine, 0.42) * dustVal * dustTwinkle * (0.085 + 0.10 * uHolo) * (1.0 - aFig));
+
+  // L6: Inner shadow-box border bevel shadow + locked z=0 front frame
+  float frameInnerSh = texture(uMask, uvFrameWall).a * (1.0 - aFrame);
+  col *= (1.0 - frameInnerSh * 0.28);
+  vec3 frameCol = texture(uPrint, uvFrame).rgb;
+  col = mix(col, frameCol, aFrame);
+
+  // Rich multi-band collector holographic laser foil (with dual-face zero-glare guard)
+  vec4 lFig    = texture(uLight, uvFig);
+  vec4 lWeapon = texture(uLight, uvWeapon);
+  vec4 lFrame  = texture(uLight, uvFrame);
+  vec4 ph      = texture(uPhaseMap, uvFrame);
+
+  float faceKeep = min(portraitKeep(uvFig, uFaceProtect), portraitKeep(uvFig, uFaceProtect2));
+  if (uStyle == 1.0) {
+    float facet = max(aFig,max(aWeapon,aChips)) * (1.0-aFrame);
+    float trim = max(aFrame, exp(-abs(sdRoundedBox(p,vec2(0.472,0.721),0.042))*315.0));
+    vec3 plate = titaniumFinish(col,baseUv,facet,trim,max(lFig.g,lWeapon.b));
+    fragColor = vec4(mix(uncoated,plate,faceKeep),1.0);
+    return;
+  }
+  float figFoil = pow(clamp(lFig.g, 0.0, 1.0), 2.4) * aFig * (1.0 - aFrame) * faceKeep;
+  float weaponFoil = max(lWeapon.b, aWeapon * 0.45) * aWeapon * (1.0 - aFrame) * faceKeep;
+  float chipsFoil = aChips * (1.0 - aFrame) * faceKeep;
+  float frameFoil = lFrame.a * aFrame;
+  float framePulse = 0.5 + 0.5 * sin(ph.r * 12.56637 - uPhase * 2.0);
+  float glitterMask = 0.72 * weaponFoil + 0.65 * frameFoil + 0.38 * chipsFoil + 0.28 * figFoil;
+  float spark1 = holoGlitter(baseUv, uEye, 42.0);
+  float spark2 = holoGlitter(baseUv + vec2(0.37, 0.19), uEye * 1.25, 78.0);
+  float bareBg = darkBg * (1.0 - max(max(aFig, aFrame), max(aWeapon, aChips))) * faceKeep;
+  float grating = 0.62 + 0.38 * sin(u * 34.0 + v * 12.0 + ph.a * 6.2831853);
+  float broadSweep = exp(-abs(u - 0.04) * 4.0) + 0.6 * exp(-abs(abs(u) - 0.61) * 6.0);
+  vec3 filmRainbow = spectrum(1.65 * u + 0.55 * v + 0.22);
+  col = softAdd(col, filmRainbow * broadSweep * grating * 0.035 * bareBg * uHolo);
+
+  // The material changes the reflection, never the extent of its mask.
+  vec3 weaponTint = mix(uAccentCool, rainbow, 0.74);
+  vec3 trimTint = mix(uAccentWarm, rainbowFine, 0.64);
+  vec3 sparkTint = mix(vec3(1.0, 0.98, 0.88), rainbow, 0.48);
+  float styleGain = 1.0;
+  if (uStyle == 2.0) {
+    float candy = hash21(floor(baseUv * 24.0));
+    sparkTint = candy < 0.33 ? vec3(1.0, 0.48, 0.72) : (candy < 0.67 ? vec3(0.46, 0.91, 1.0) : vec3(1.0, 0.93, 0.35));
+    trimTint = vec3(1.0, 0.65, 0.81);
+    weaponTint = vec3(0.46, 0.91, 1.0);
+    styleGain = 0.66;
+  } else if (uStyle == 3.0) {
+    float silk = u + 0.045 * sin(12.0 * v + uPhase);
+    float satin = exp(-abs(silk) * 6.0) * (0.78 + 0.22 * sin(380.0 * v));
+    trimTint = vec3(1.0, 0.66, 0.54);
+    weaponTint = vec3(1.0, 0.82, 0.68);
+    sparkTint = vec3(0.89, 0.90, 1.0);
+    col = softAdd(col, trimTint * satin * 0.18 * glitterMask * uHolo);
+    styleGain = 0.82;
+  }
+  float gain = styleGain * uHolo;
+  col = softAdd(col, weaponTint * weaponFoil * (0.14 + 0.52 * beam) * gain);
+  col = softAdd(col, sparkTint * exp(-abs(u - 0.10) * 24.0) * weaponFoil * 0.14 * gain);
+  col = softAdd(col, weaponTint * chipsFoil * (0.06 + 0.24 * beam) * gain);
+  col = softAdd(col, trimTint * figFoil * (0.06 + 0.30 * beam) * gain);
+  col = softAdd(col, trimTint * frameFoil * (0.16 + 0.50 * beam) * (0.8 + 0.2 * framePulse) * gain);
+  col = softAdd(col, sparkTint * (spark1 + spark2 * 0.70) * glitterMask * gain);
+  float fresnel = pow(1.0 - clamp(normalize(vWNorm).z, 0.0, 1.0), 2.0);
+  col = softAdd(col, trimTint * fresnel * frameFoil * 0.30 * gain);
+  col = mix(uncoated, col, faceKeep);
+  fragColor = vec4(col, 1.0);
+}`);
+
+const floorProg = prog(`#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uProj, uView;
+out vec3 vPos;
+void main() { vPos = aPos; gl_Position = uProj * uView * vec4(aPos, 1.0); }`, `#version 300 es
+precision highp float;
+in vec3 vPos;
+uniform float uStyle, uPhase;
+uniform vec3 uCamera;
+uniform mat4 uModel;
+uniform sampler2D uMirror;
+${lightingGLSL}
+out vec4 fragColor;
+void main() {
+  if (uStyle == 1.0) {
+    vec3 key = uTierColor;
+    vec2 pool = vPos.xz * vec2(1.22,1.8);
+    float glow = exp(-dot(pool,pool)*1.8);
+    vec3 floorCol = vec3(0.009) + key * (0.19*sqrt(glow) + 0.64*glow);
+    floorCol = mix(floorCol,silver,0.36*glow*glow);
+    // Trace the mirrored eye ray into the card's local plane and blur with distance.
+    mat3 inv = transpose(mat3(uModel));
+    vec3 origin = inv * (vPos - uModel[3].xyz);
+    vec3 ray = inv * reflect(normalize(vPos-uCamera),vec3(0,1,0));
+    float t = -origin.z / (abs(ray.z)<0.0001 ? 0.0001 : ray.z);
+    vec2 uv = (origin.xy + t*ray.xy) / vec2(1.08,-1.62) + 0.5;
+    if (t>0.0 && all(lessThan(abs(uv-0.5),vec2(0.5)))) {
+      vec3 ink = textureLod(uMirror,uv,3.0+4.0*(1.0-uv.y)).rgb;
+      float fade = smoothstep(0.54,0.96,uv.y) * smoothstep(0.0,0.045,min(uv.x,1.0-uv.x))
+                 * (1.0-smoothstep(0.956,1.0,uv.y));
+      vec3 ghost = mix(silver,key,0.24) * (0.035+0.39*dot(ink,vec3(0.27,0.61,0.12)));
+      floorCol = mix(floorCol,ghost,0.88*fade);
+    }
+    fragColor = vec4(floorCol,smoothstep(0.0,0.22,glow));
+    return;
+  }
+  float d = length(vPos.xz);
+  float checker = mod(floor(vPos.x * 2.4) + floor(vPos.z * 2.4), 2.0);
+  vec3 base = mix(vec3(0.032, 0.042, 0.068), vec3(0.052, 0.065, 0.098), checker * 0.45);
+  float shadow = 1.0 - 0.45 * exp(-d * d * 2.8);
+  float alpha = exp(-d * 0.58) * 0.82;
+  fragColor = vec4(base * shadow, alpha);
+}`);
+
+function makeMesh(pos, norm, uv, idx) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  function buf(arr, loc, sz) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+  }
+  buf(pos, 0, 3);
+  buf(norm, 1, 3);
+  buf(uv, 2, 2);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  return { vao, count: idx.length };
+}
+
+const Wc = 0.54, Hc = 0.81, Th = 0.028, radius = 0.045, bevel = 0.010;
+// Traverse the rounded rectangle counterclockwise with a duplicated UV seam.
+// Each arc endpoint belongs to both the cap fan and the bevel strip.
+const contour = [];
+const straightX = 2*(Wc-radius), straightY = 2*(Hc-radius);
+const arc = Math.PI*radius/2;
+const perimeter = 2*(straightX+straightY)+4*arc;
+let distance = 0;
+for (let corner=0; corner<4; corner++) {
+  const cx = (corner===0 || corner===3 ? 1 : -1)*(Wc-radius);
+  const cy = (corner<2 ? 1 : -1)*(Hc-radius);
+  for (let i=0; i<=8; i++) {
+    const angle = (corner+i/8)*Math.PI/2;
+    contour.push({cx,cy,nx:Math.cos(angle),ny:Math.sin(angle),u:(distance+arc*i/8)/perimeter});
+  }
+  distance += arc + (corner%2 ? straightY : straightX);
+}
+contour.push({...contour[0],u:1});
+function roundedFace(sign) {
+  const pos=[0,0,sign*Th], normals=[0,0,sign], uv=[0.5,0.5], indices=[];
+  contour.forEach(({cx,cy,nx,ny},i)=>{
+    const x=cx+(radius-bevel)*nx, y=cy+(radius-bevel)*ny;
+    pos.push(x,y,sign*Th);
+    normals.push(0,0,sign);
+    uv.push(0.5+sign*x/(2*(Wc-bevel)),0.5+y/(2*(Hc-bevel)));
+    if (i>0) indices.push(0,sign>0?i:i+1,sign>0?i+1:i);
+  });
+  return makeMesh(pos,normals,uv,indices);
+}
+const frontMesh = roundedFace(1), backMesh = roundedFace(-1);
+// Atlas and mesh use the same 756 x 1134 design units as the approved frame.
+function makeAuraMesh() {
+  const pos=[], normals=[], uv=[], indices=[];
+  for (const r of [0.96, 944/756]) {
+    for (const [x,y] of [[-r,-r],[r,-r],[r,r],[-r,r]]) {
+      pos.push(x*Wc, y*Hc, Th+0.002);
+      normals.push(0,0,1);
+      uv.push(0.5+x*378/944,0.5+y*378/944);
+    }
+  }
+  for (let i=0; i<4; i++) {
+    const j=(i+1)%4;
+    indices.push(i,i+4,j+4, i,j+4,j);
+  }
+  return makeMesh(pos,normals,uv,indices);
+}
+const auraMesh = makeAuraMesh();
+// Static, premultiplied relief texture. Rebuild only when the tier changes.
+const edgeCv = document.createElement('canvas');
+edgeCv.width = 944;
+edgeCv.height = 1416;
+const ectx = edgeCv.getContext('2d');
+const borderTex = gl.createTexture();
+let paintedTier = 0;
+function updateBorderTexture(lvl) {
+  gl.activeTexture(gl.TEXTURE9);
+  gl.bindTexture(gl.TEXTURE_2D,borderTex);
+  if (paintedTier === lvl) return;
+  const {base,light,blade,width:w} = TIERS[lvl];
+  const c = ectx, a = 10 + w/2;
+  c.save();
+  c.clearRect(0,0,edgeCv.width,edgeCv.height);
+  c.translate(472,708);
+  c.lineJoin = 'round';
+  function path(points,fill,stroke,width=1) {
+    c.beginPath();
+    for (const [x,y] of points) c.lineTo(x,y);
+    if (fill) { c.closePath(); c.fillStyle=fill; c.fill(); }
+    if (stroke) { c.strokeStyle=stroke; c.lineWidth=width; c.stroke(); }
+  }
+  function diamond(x,y,rx,ry,fill,stroke,width) {
+    path([[x-rx,y],[x,y-ry],[x+rx,y],[x,y+ry]],fill,stroke,width);
+  }
+  function gem(x,y,r) {
+    diamond(x,y,r*.76,r,'#080911',light,2);
+    diamond(x,y,r*.59,r*.79,base,blade,1.4);
+    path([[x,y-r*.76],[x,y],[x+r*.56,y]],light);
+    path([[x,y+r*.76],[x,y],[x-r*.56,y]],'#191423aa');
+    diamond(x,y,r*.21,r*.36,blade);
+  }
+  function rail(offset,width,color) {
+    const r = a + offset;
+    c.beginPath();
+    c.roundRect(-378-r,-567-r,756+2*r,1134+2*r,31.5+r);
+    c.lineWidth=width; c.strokeStyle=color; c.stroke();
+  }
+  c.shadowBlur=14+lvl*5; c.shadowColor=base;
+  rail(0,w+3,base);
+  c.shadowBlur=0;
+  rail(-a/2,w+a+2,'#090B10');
+  rail(-w/2-5,1.5,'#363B46');
+  rail(0,w,base);
+  if (lvl <= 3) {
+    rail(-w/2+1,1.5,blade);
+    if (lvl===3) { rail(.9,4.7,'#061028'); rail(-4,1.4,light); }
+  } else {
+    rail(0,w*.45,'#140F17');
+    rail(-w*.36,4,light);
+    rail(-w*.5,2,blade);
+    rail(w*.5-1,2.4,blade);
+    rail(w*.2,1.3,light);
+    // Repeated paired cuts in the recessed channel on each of the four rails.
+    for (const side of [-1,1]) for (const horizontal of [false,true]) {
+      const limit = horizontal ? 340 : 529;
+      c.save();
+      if (horizontal) c.rotate(Math.PI/2);
+      c.translate(side*((horizontal ? 567 : 378)+a),0);
+      for (let y=-limit; y<limit; y+=33) {
+        for (const offset of [0,8,12]) {
+          path([[-4,y+offset+3],[4,y+offset-3]],null,offset===12?light:base,offset===12?1.5:4);
+        }
+      }
+      c.restore();
+    }
+  }
+  if (lvl>=2) for (const sx of [-1,1]) for (const sy of [-1,1]) {
+    c.save(); c.scale(sx,sy); c.translate(367+a,556+a);
+    const arm = 24+14*(lvl-1);
+    path([[15,-arm],[24,-arm-10],[24,1],[2,23],[-arm-10,23],[-arm,13],[-3,13],[14,-3]],base,light,2);
+    path([[19,-arm],[19,0],[0,18],[-arm,18]],null,blade,1.5);
+    if (lvl>=3) gem(7,7,8+(lvl-1)*7);
+    if (lvl>=4) for (const o of [36,54,72]) {
+      path([[29,-o],[37,-o-11]],null,light,2);
+      path([[-o,29],[-o-11,37]],null,light,2);
+    }
+    c.restore();
+  }
+  if (lvl>=4) {
+    c.save(); c.translate(0,574+a);
+    if (lvl===4) c.scale(.68,.68);
+    for (const sx of [-1,1]) {
+      c.save(); c.scale(sx,1);
+      path([[0,-12],[180,-12],[141,11],[81,11],[33,46],[0,46]],'#241924',light,2);
+      path([[72,2],[147,2],[171,-8],[109,-8]],base,blade,1);
+      path([[49,41],[94,16],[164,16]],null,light,2);
+      c.restore();
+    }
+    diamond(0,0,92,60,base,light,3);
+    diamond(0,0,80,51,'#0D0C12',blade,2);
+    if (lvl===5) diamond(0,0,60,37,'#281911',light,2);
+    c.shadowBlur=6; c.shadowColor=light;
+    gem(0,0,43); diamond(0,0,62,2.5,blade);
+    c.restore();
+  }
+  if (lvl===5) {
+    c.save(); c.translate(0,-567-a);
+    for (const sx of [-1,1]) {
+      c.save(); c.scale(sx,1);
+      path([[0,14],[164,14],[116,-4],[88,-5],[67,-39],[61,-18],[39,-23],[0,-58]],'#2A1B15',light,2);
+      path([[8,9],[146,9],[88,0],[60,-9],[38,-17],[0,-50]],base);
+      path([[30,4],[89,4],[51,-7],[33,-16]],'#301A11',light);
+      path([[0,-58],[43,-20],[61,-17],[67,-39]],null,blade,2.6);
+      c.restore();
+    }
+    gem(0,-26,33); c.restore();
+  }
+  c.restore();
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,edgeCv);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  paintedTier = lvl;
+}
+function roundedEdge(profile) {
+  const pos=[], normals=[], uv=[], indices=[];
+  const stride = contour.length;
+  // Differentiate the cross section (radial offset, z) for its outward normal.
+  function ring(z,offset,dr,dz) {
+    const first=pos.length/3, len=Math.hypot(dr,dz);
+    contour.forEach(({cx,cy,nx,ny,u},j)=>{
+      pos.push(cx+(radius+offset)*nx,cy+(radius+offset)*ny,z);
+      normals.push(nx*dz/len,ny*dz/len,-dr/len);
+      uv.push(u,(z+Th)/(2*Th));
+      if (first && j) {
+        const k=first+j;
+        indices.push(k-stride-1,k-stride,k,k-stride-1,k,k-1);
+      }
+    });
+  }
+  if (profile==='milled') {
+    for (const sign of [-1,1]) {
+      const side = [[Th-bevel,0,0,1],[Th-bevel+0.001,-0.001,-sign,1],
+                    [Th-0.001,-bevel+0.001,-sign,1],[Th,-bevel,-sign,0]];
+      for (const [z,r,dr,dz] of sign<0?side.reverse():side) ring(sign*z,r,dr,dz);
+    }
+  } else {
+    for(let i=-12;i<=12;i++) {
+      const t=i*Math.PI/24, c=Math.cos(t), v=Math.sin(t);
+      // The twin polished rails crest near |z| = 0.7 Th and vanish at the caps.
+      const rail = profile==='gothic' ? 0.0024 : 0;
+      const ridge = Math.sin(2*t)**4;
+      const dr = -bevel*v + rail*8*Math.sin(2*t)**3*Math.cos(2*t);
+      ring(Th*v,bevel*(c-1)+rail*ridge,dr,Th*c);
+    }
+  }
+  return makeMesh(pos,normals,uv,indices);
+}
+const gothicEdge=roundedEdge('gothic');
+const edges=[gothicEdge,gothicEdge,roundedEdge('milled'),roundedEdge('pearl')];
+const edgeButtons=Array.from(document.querySelectorAll('.edge-options button'));
+function selectEdge(value) {
+  const idx=edgeIndex(value);
+  if (idx<0) return;
+  edgeStyle=idx;
+  edgeButtons.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===idx)));
+  if (window.__ready) drawFrame();
+}
+edgeButtons.forEach((button,i)=>button.addEventListener('click',()=>selectEdge(i)));
+window.__setEdgeStyle=selectEdge;
+selectEdge(edgeStyle);
+
+const floorVao = gl.createVertexArray();
+gl.bindVertexArray(floorVao);
+const fb = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, fb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-6, -0.96, -6, 6, -0.96, -6, 6, -0.96, 6, -6, -0.96, 6]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+const fib = gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, fib);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
+const emptyVao = gl.createVertexArray();
+
+// Laser artwork is a static mask: red = polished, green = anodized, blue = cutout.
+// This keeps typography at print resolution while the metal responds to the camera.
+function makeLaserPlate() {
+  const sheet = document.createElement('canvas');
+  sheet.width=1536; sheet.height=2304;
+  const c=sheet.getContext('2d');
+  c.scale(1.5,1.5);
+  const id=String(CARD_CONFIG.cardId || 'alloy').replace(/^cyber_/, '').replace(/_/g,' ').toUpperCase();
+  const title=String(CARD_CONFIG.title || id).split(/[·|]/)[0].trim();
+  const mark=title.match(/[A-Za-z]+[- ]?[0-9]+/)?.[0] || id;
+  const foil='#ff0000', anodized='#00ff00', ink='#0000ff';
+  function path(points, color, weight) {
+    c.beginPath();
+    points.forEach(([x,y],i)=>i ? c.lineTo(x,y) : c.moveTo(x,y));
+    c.strokeStyle=color; c.lineWidth=weight; c.stroke();
+  }
+  function label(text,x,y,size,color,limit,italic=false) {
+    c.save(); c.translate(x,y);
+    if (italic) c.transform(1,0,-0.28,1,0,0);
+    c.fillStyle=color; c.font='900 '+size+'px Arial, sans-serif';
+    c.scale(limit/Math.max(1,c.measureText(text).width),1); c.fillText(text,0,0); c.restore();
+  }
+  c.fillStyle=anodized; c.fillRect(0,0,1024,73);
+  label('TITANIUM   /   LIMITED SERIES',264,50,32,ink,496);
+  path([[58,1391],[58,125],[91,92],[936,92],[966,121],[966,1391],[58,1391]],foil,3);
+  for(let i=0;i<8;i++) path([[85+i*22,117],[120+i*22,155]],foil,9);
+  path([[272,158],[675,158],[704,129],[722,129]],foil,4);
+  label('METAL SERIES',306,141,34,foil,321);
+  label(mark,738,161,49,anodized,194,true);
+  c.save(); c.transform(1,0,-0.34,1,87,0);
+  label(id,100,296,105,anodized,826,true);
+  c.restore();
+  // Machined side rails with engraved registration marks.
+  for(const x of [30,994]) {
+    c.save(); c.translate(x,740); c.rotate(x===30 ? -Math.PI/2 : Math.PI/2);
+    label(mark,-130,9,26,foil,260);
+    for (const sign of [-1,1]) {
+      path([[sign*168,0],[sign*562,0]],foil,3);
+      for(let k=0;k<8;k++)path([[sign*(192+k*14),-9],[sign*(201+k*14),9]],anodized,5);
+    }
+    c.restore();
+  }
+  for(let i=0;i<6;i++) {
+    const x=623+i*15;
+    path([[x,394],[x+135,394],[x+198,457],[x+198,679],[x+119,758]],i===5?'#00ce00':'#640000',i===5?9:3);
+  }
+  // The reticle stays legible at thumbnail size via an unbroken outer rim.
+  c.strokeStyle=foil; c.lineWidth=4; c.beginPath(); c.arc(810,886,82,0,Math.PI*2); c.stroke();
+  for(let k=0;k<32;k++) {
+    const a=2*Math.PI*k/32;
+    const point=r=>[810+r*Math.cos(a),886+r*Math.sin(a)];
+    path([point(k%4?64:53),point(72)],k%4?'#a50000':foil,4);
+  }
+  path([[810,843],[844,878],[810,928],[776,878],[810,843]],anodized,8);
+  path([[790,884],[810,899],[829,871]],foil,6);
+  c.fillStyle='#0000d9'; c.fillRect(76,1020,872,342);
+  path([[76,1020],[914,1020],[948,1054],[948,1362],[76,1362],[76,1020]],foil,4);
+  path([[475,1070],[475,1310]],foil,3);
+  label(title,508,1142,67,foil,401,true);
+  label('BRUSHED CHROME',510,1228,35,anodized,352);
+  label('LASER ENGRAVED',510,1291,34,foil,336);
+  for(let i=0;i<13;i++) path([[163+i*16,1281],[202+i*16,1325]],i%4?anodized:foil,7);
+  for(const sign of [-1,1]) {
+    path([[512+sign*399,1461],[512+sign*176,1461],[512+sign*151,1436]],foil,5);
+    for(let i=0;i<3;i++) path([[512+sign*(397-i*17),1441],[512+sign*(375-i*17),1481]],foil,7);
+  }
+  label('Ti   /   Ag',388,1485,55,foil,248,true);
+  const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,sheet);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  return tex;
+}
+const laserPlate = styleIndex === 1 && qs.get('layout') !== 'art' ? makeLaserPlate() : null;
+const artFit = /marksman/i.test(CARD_CONFIG.cardId) ? [0.48,0.499,0.794] : [0.392,0.515,0.628];
+
+const T = {};
+let texFailed = false;
+const OPTIONAL_TEX = new Set(['layersMid']);
+const allSources = Object.assign({ layersMid: '../textures/layers_mid.png' }, TEX_SOURCES);
+const texPromises = Object.entries(allSources).map(([k, url]) => new Promise((resolve) => {
+  const tx = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tx);
+  const fallbackPixel = OPTIONAL_TEX.has(k) ? new Uint8Array([0, 0, 0, 0]) : new Uint8Array([16, 20, 30, 255]);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, fallbackPixel);
+  T[k] = tx;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.addEventListener('load', () => {
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tx);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    } catch (err) {
+      if (!OPTIONAL_TEX.has(k)) {
+        texFailed = true;
+        document.getElementById('corsBanner').classList.add('show');
+      }
+    }
+    resolve();
+  });
+  img.addEventListener('error', () => {
+    if (!OPTIONAL_TEX.has(k)) {
+      texFailed = true;
+      document.getElementById('corsBanner').classList.add('show');
+    }
+    resolve();
+  });
+  img.src = url;
+}));
+
+function persp(fov, asp, n, f) {
+  const t = 1 / Math.tan(fov / 2), nf = 1 / (n - f);
+  return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) * nf, -1, 0, 0, 2 * f * n * nf, 0]);
+}
+function norm(a) { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function lookAt(e, c, u) {
+  const z = norm([e[0] - c[0], e[1] - c[1], e[2] - c[2]]);
+  const x = norm(cross(u, z));
+  const y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]);
+}
+function rotEuler(rx, ry, rz, ty = 0) {
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+  return new Float32Array([
+    cy * cz, cx * sz + sx * sy * cz, sx * sz - cx * sy * cz, 0,
+    -cy * sz, cx * cz - sx * sy * sz, sx * cz + cx * sy * sz, 0,
+    sy, -sx * cy, cx * cy, 0,
+    0, ty, 0, 1
+  ]);
+}
+
+let W = 0, H = 0;
+function resize() {
+  if (RECORD) {
+    W = REC_W; H = REC_H;
+    canvas.width = W; canvas.height = H;
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    return;
+  }
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  W = Math.floor(innerWidth * dpr); H = Math.floor(innerHeight * dpr);
+  canvas.width = W; canvas.height = H;
+}
+if (!RECORD) window.addEventListener('resize', resize);
+resize();
+
+let autoTilt = !(INIT_EXPLODE || INIT_BACK);
+let explodeMode = INIT_EXPLODE;
+let explodeT = INIT_EXPLODE ? 1.0 : 0.0;
+let yaw = INIT_BACK ? Math.PI : (INIT_EXPLODE ? -0.58 : 0.0);
+let pitch = INIT_EXPLODE ? 0.20 : 0.04;
+let targetYaw = null, targetPitch = null;
+const baseDist = EMBED ? 2.66 : 3.05;
+let dist = INIT_EXPLODE ? (EMBED ? 3.50 : 3.85) : baseDist;
+let drag = false, lx = 0, ly = 0;
+let depthVal = CARD_CONFIG.depthScale, holoVal = CARD_CONFIG.foilIntensity, phaseVal = 0.0;
+let upgradeStart = 0, upgradeVal = 0.0, toastTimer = 0;
+const TIER_TOAST_TEXT = ['无框效', 'N 白银 · 冷拉丝', 'R 翠绿 · 单轨流光', 'SR 钴蓝 · 双轨菱徽', 'SSR 史诗紫 · 紫晶雕纹', 'UR 金属暗金 · 白金电弧'];
+function tintControl(el, index) {
+  const tier = TIERS[index];
+  el.style.setProperty('--tier-base',tier.base);
+  el.style.setProperty('--tier-light',tier.light);
+  el.style.setProperty('--tier-glow',tier.base+'80');
+}
+const tierToastEl = document.getElementById('tierToast');
+
+function showTierToast(lvl) {
+  if (!tierToastEl || RECORD) return;
+  tierToastEl.textContent = TIER_TOAST_TEXT[lvl] || '⬆ 升阶成功';
+  tierToastEl.dataset.r = String(lvl);
+  tintControl(tierToastEl,lvl);
+  tierToastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => tierToastEl.classList.remove('show'), 1450);
+}
+
+function triggerUpgradeBurst(nextRarity = null) {
+  rarityLevel = nextRarity === null ? rarityLevel % (TIERS.length-1) + 1 : tierIndex(nextRarity);
+  upgradeStart = performance.now();
+  upgradeVal = 0.01;
+  showTierToast(rarityLevel);
+  syncUi();
+}
+
+const depthEl = document.getElementById('depth'), holoEl = document.getElementById('holo');
+const bAutoEl = document.getElementById('bAuto'), eAutoEl = document.getElementById('eAuto');
+const bExplodeEl = document.getElementById('bExplode'), eExplodeEl = document.getElementById('eExplode');
+const bUpgradeEl = document.getElementById('bUpgrade'), eUpgradeEl = document.getElementById('eUpgrade');
+const eRarityEl = document.getElementById('eRarity');
+const legendEl = document.getElementById('layerLegend');
+const rarityButtons = Array.from(document.querySelectorAll('#rarityRow button'));
+rarityButtons.forEach(btn => tintControl(btn,Number(btn.dataset.r)));
+
+function syncUi() {
+  bAutoEl.classList.toggle('active', autoTilt);
+  eAutoEl.classList.toggle('active', autoTilt);
+  bExplodeEl.classList.toggle('active', explodeMode);
+  eExplodeEl.classList.toggle('active', explodeMode);
+  legendEl.classList.toggle('show', explodeMode && !RECORD && !EMBED && !CHROME_OFF);
+  eRarityEl.textContent = TIERS[rarityLevel].tag;
+  tintControl(eRarityEl,rarityLevel);
+  eRarityEl.dataset.r = String(rarityLevel);
+  rarityButtons.forEach((btn) => {
+    const active = Number(btn.dataset.r) === rarityLevel;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+function flipTo(yRad, pRad, disableExplode = true) {
+  autoTilt = false;
+  if (disableExplode) explodeMode = false;
+  targetYaw = yRad;
+  targetPitch = pRad;
+  syncUi();
+}
+function toggleExplode() {
+  explodeMode = !explodeMode;
+  autoTilt = false;
+  if (explodeMode) {
+    targetYaw = -0.58;
+    targetPitch = 0.20;
+  } else {
+    targetYaw = 0.0;
+    targetPitch = 0.04;
+  }
+  syncUi();
+}
+
+depthEl.addEventListener('input', () => { depthVal = parseFloat(depthEl.value); document.getElementById('depthV').textContent = depthVal.toFixed(2); });
+holoEl.addEventListener('input', () => { holoVal = parseFloat(holoEl.value); document.getElementById('holoV').textContent = holoVal.toFixed(2); });
+bAutoEl.addEventListener('click', () => { autoTilt = !autoTilt; targetYaw = null; targetPitch = null; syncUi(); });
+eAutoEl.addEventListener('click', () => { autoTilt = !autoTilt; targetYaw = null; targetPitch = null; syncUi(); });
+bExplodeEl.addEventListener('click', toggleExplode);
+eExplodeEl.addEventListener('click', toggleExplode);
+document.getElementById('bFront').addEventListener('click', () => flipTo(-0.20, 0.06, true));
+document.getElementById('bBack').addEventListener('click', () => flipTo(Math.PI - 0.18, 0.06, true));
+document.getElementById('eFront').addEventListener('click', () => flipTo(0.0, 0.04, true));
+document.getElementById('eBack').addEventListener('click', () => flipTo(Math.PI, 0.04, true));
+eRarityEl.addEventListener('click', () => triggerUpgradeBurst());
+bUpgradeEl.addEventListener('click', () => { triggerUpgradeBurst(); });
+eUpgradeEl.addEventListener('click', () => { triggerUpgradeBurst(); });
+rarityButtons.forEach((btn) => {
+  btn.addEventListener('click', () => { triggerUpgradeBurst(Number(btn.dataset.r) || 0); });
+});
+syncUi();
+
+canvas.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  autoTilt = false; targetYaw = null; targetPitch = null; syncUi();
+  drag = true; lx = e.clientX; ly = e.clientY;
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+canvas.addEventListener('pointerup', e => { drag = false; try { canvas.releasePointerCapture(e.pointerId); } catch {} });
+canvas.addEventListener('pointercancel', () => { drag = false; });
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  yaw += (e.clientX - lx) * (EMBED ? 0.012 : 0.008);
+  pitch = Math.max(-0.85, Math.min(0.85, pitch + (e.clientY - ly) * (EMBED ? 0.009 : 0.006)));
+  lx = e.clientX; ly = e.clientY;
+});
+if (!EMBED) {
+  canvas.addEventListener('wheel', e => { dist = Math.max(2.1, Math.min(5.6, dist + e.deltaY * 0.002)); });
+}
+
+function drawFrame() {
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0.03, 0.04, 0.07, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(bgProg);
+  gl.uniform1f(gl.getUniformLocation(bgProg, 'uPhase'), phaseVal);
+  gl.uniform2f(gl.getUniformLocation(bgProg, 'uRes'), W, H);
+  gl.uniform1f(gl.getUniformLocation(bgProg, 'uRarity'), rarityLevel);
+  gl.uniform1f(gl.getUniformLocation(bgProg, 'uStyle'), styleIndex);
+  const tier = TIERS[rarityLevel || 1];
+  gl.uniform3fv(gl.getUniformLocation(bgProg, 'uTierColor'), tier.rgb);
+  gl.uniform1f(gl.getUniformLocation(bgProg, 'uUpgrade'), upgradeVal);
+  gl.bindVertexArray(emptyVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const proj = persp(36 * Math.PI / 180, W / Math.max(1, H), 0.1, 30);
+  const upKick = upgradeVal > 0.005 ? Math.sin(upgradeVal * Math.PI) : 0.0;
+  // Reserve room for the hanging crystal and compact controls across all tiers.
+  const bar = EMBED && !RECORD ? Math.min(0.22, 42 / innerHeight) : 0;
+  const fit = Math.min((EMBED ? 0.845 : 1.0 - 0.055 * upKick) * (1 - bar),
+                       (EMBED ? 1.26 : 1.46) * W / H);
+  proj[0] *= fit;
+  proj[5] *= fit;
+  proj[9] = -bar;
+  if (styleIndex === 1) {
+    proj[0] *= 0.89;
+    proj[5] *= 0.89;
+    proj[9] -= 0.055 * (1-bar);
+  }
+  const camPos = [0, EMBED ? 0.02 : 0.14, dist - upKick * 0.16];
+  const view = lookAt(camPos, [0, EMBED ? 0.0 : -0.02, 0], [0, 1, 0]);
+  const model = rotEuler(pitch - upKick * 0.11, yaw + Math.sin(upgradeVal * Math.PI * 2.0) * (upgradeVal > 0.005 ? 0.10 : 0.0), 0, (EMBED ? 0.010 : 0.024) * Math.sin(phaseVal) + upKick * 0.052);
+
+  const cx = camPos[0] - model[12], cy = camPos[1] - model[13], cz = camPos[2] - model[14];
+  const localCam = [
+    model[0] * cx + model[1] * cy + model[2] * cz,
+    model[4] * cx + model[5] * cy + model[6] * cz,
+    model[8] * cx + model[9] * cy + model[10] * cz,
+  ];
+  const lLen = Math.hypot(...localCam) || 1;
+  const eyeX = localCam[0] / lLen, eyeY = localCam[1] / lLen;
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(floorProg);
+  gl.uniformMatrix4fv(gl.getUniformLocation(floorProg, 'uProj'), false, proj);
+  gl.uniformMatrix4fv(gl.getUniformLocation(floorProg, 'uView'), false, view);
+  gl.uniform1f(gl.getUniformLocation(floorProg, 'uStyle'), styleIndex);
+  if (styleIndex === 1) {
+    gl.uniform3fv(gl.getUniformLocation(floorProg, 'uTierColor'), tier.rgb);
+    gl.uniform1f(gl.getUniformLocation(floorProg, 'uPhase'), phaseVal);
+    gl.uniform3fv(gl.getUniformLocation(floorProg, 'uCamera'), camPos);
+    gl.uniformMatrix4fv(gl.getUniformLocation(floorProg, 'uModel'), false, model);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, localCam[2] >= 0 ? T.print : T.rev);
+    gl.uniform1i(gl.getUniformLocation(floorProg, 'uMirror'), 0);
+  }
+  gl.bindVertexArray(floorVao);
+  gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+  gl.disable(gl.BLEND);
+
+  gl.useProgram(cardProg);
+  gl.uniformMatrix4fv(gl.getUniformLocation(cardProg, 'uProj'), false, proj);
+  gl.uniformMatrix4fv(gl.getUniformLocation(cardProg, 'uView'), false, view);
+  gl.uniformMatrix4fv(gl.getUniformLocation(cardProg, 'uModel'), false, model);
+  gl.uniform3fv(gl.getUniformLocation(cardProg, 'uLocalCam'), localCam);
+  gl.uniform2f(gl.getUniformLocation(cardProg, 'uEye'), eyeX, eyeY);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uPhase'), phaseVal);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uDepth'), depthVal);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uHolo'), holoVal);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uRarity'), rarityLevel);
+  const edgeMesh = edges[edgeStyle];
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uEdgeStyle'), edgeStyle);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uStyle'), styleIndex);
+  gl.uniform3fv(gl.getUniformLocation(cardProg, 'uTierColor'), tier.rgb);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uExplode'), explodeT);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uUpgrade'), upgradeVal);
+  gl.uniform1f(gl.getUniformLocation(cardProg, 'uShadowStrength'), CARD_CONFIG.shadowStrength);
+  gl.uniform3fv(gl.getUniformLocation(cardProg, 'uAccentCool'), CARD_CONFIG.accentCool);
+  gl.uniform3fv(gl.getUniformLocation(cardProg, 'uAccentWarm'), CARD_CONFIG.accentWarm);
+  gl.uniform3fv(gl.getUniformLocation(cardProg, 'uFaceProtect'), CARD_CONFIG.faceProtect);
+  gl.uniform3fv(gl.getUniformLocation(cardProg, 'uFaceProtect2'), CARD_CONFIG.faceProtect2 || [0.5, 0.25, 0.0]);
+
+  const binds = [
+    ['uPrint', T.print], ['uMask', T.mask], ['uLight', T.light], ['uBg', T.bg],
+    ['uRepair', T.repair], ['uRev', T.rev], ['uFinish', T.finish], ['uPhaseMap', T.phaseMap],
+    ['uMidLayers', T.layersMid]
+  ];
+  gl.uniform1i(gl.getUniformLocation(cardProg, 'uLaserLayout'), laserPlate ? 1 : 0);
+  if (laserPlate) {
+    gl.uniform3fv(gl.getUniformLocation(cardProg,'uArtFit'),artFit);
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D,laserPlate);
+    gl.uniform1i(gl.getUniformLocation(cardProg, 'uLaser'),10);
+  }
+  binds.forEach(([name, tx], idx) => {
+    gl.activeTexture(gl.TEXTURE0 + idx);
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.uniform1i(gl.getUniformLocation(cardProg, name), idx);
+  });
+
+  const partLoc = gl.getUniformLocation(cardProg, 'uPart');
+  const zLoc = gl.getUniformLocation(cardProg, 'uZOffset');
+  const sliceLoc = gl.getUniformLocation(cardProg, 'uSliceIndex');
+
+  if (explodeT > 0.02) {
+    // Draw Gilded Card Back behind the 5 exploded layers + 5 separated translucent planes back-to-front
+    const spread = 0.23 * explodeT;
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(true);
+    gl.uniform1f(partLoc, 1.0);
+    gl.uniform1f(zLoc, -3.0 * spread);
+    gl.bindVertexArray(backMesh.vao);
+    gl.drawElements(gl.TRIANGLES, backMesh.count, gl.UNSIGNED_SHORT, 0);
+
+    gl.depthMask(false);
+    gl.uniform1f(partLoc, 3.0);
+    gl.bindVertexArray(frontMesh.vao);
+    const frontFacing = localCam[2] >= 0;
+    const order = frontFacing ? [0, 1, 2, 3, 4] : [4, 3, 2, 1, 0];
+    for (const idx of order) {
+      gl.uniform1f(sliceLoc, idx);
+      gl.uniform1f(zLoc, (idx - 2.0) * spread);
+      gl.drawElements(gl.TRIANGLES, frontMesh.count, gl.UNSIGNED_SHORT, 0);
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  } else {
+    gl.enable(gl.CULL_FACE);
+    gl.uniform1f(zLoc, 0.0);
+    gl.uniform1f(sliceLoc, 0.0);
+
+    gl.uniform1f(partLoc, 0.0);
+    gl.bindVertexArray(frontMesh.vao);
+    gl.drawElements(gl.TRIANGLES, frontMesh.count, gl.UNSIGNED_SHORT, 0);
+
+    gl.uniform1f(partLoc, 1.0);
+    gl.bindVertexArray(backMesh.vao);
+    gl.drawElements(gl.TRIANGLES, backMesh.count, gl.UNSIGNED_SHORT, 0);
+
+    gl.uniform1f(partLoc, 2.0);
+    gl.bindVertexArray(edgeMesh.vao);
+    gl.drawElements(gl.TRIANGLES, edgeMesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.disable(gl.CULL_FACE);
+  }
+  // Follow the foremost slice, with depth testing but no writes or back-facing aura.
+  const auraOffset = explodeT > 0.02 ? 0.46 * explodeT : 0;
+  if (rarityLevel > 0 && localCam[2] > Th + 0.002 + auraOffset) {
+    updateBorderTexture(rarityLevel);
+    gl.uniform1f(gl.getUniformLocation(cardProg,'uBorderTime'),borderTime);
+    gl.uniform1f(gl.getUniformLocation(cardProg,'uRailWidth'),tier.width);
+    gl.uniform3fv(gl.getUniformLocation(cardProg,'uBlade'),tier.bladeRgb);
+    gl.uniform1i(gl.getUniformLocation(cardProg, 'uBorderTex'), 9);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.uniform1f(partLoc, 4.0);
+    gl.uniform1f(zLoc, auraOffset);
+    gl.bindVertexArray(auraMesh.vao);
+    gl.drawElements(gl.TRIANGLES, auraMesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+}
+
+let borderTime = 1.1;
+window.__ready = false;
+window.__setPose = (yDeg, pDeg, ph) => {
+  autoTilt = false;
+  yaw = yDeg * Math.PI / 180;
+  pitch = pDeg * Math.PI / 180;
+  phaseVal = ph;
+  borderTime = ph;
+  drawFrame();
+};
+window.__setExplode = (on) => { explodeMode = Boolean(on); explodeT = on ? 1.0 : 0.0; syncUi(); drawFrame(); };
+window.__setRarity = (lvl) => { rarityLevel = tierIndex(lvl); syncUi(); drawFrame(); };
+window.__triggerUpgrade = (lvl, seekVal) => {
+  if (lvl !== undefined) rarityLevel = tierIndex(lvl);
+  if (seekVal !== undefined) {
+    upgradeStart = 0;
+    upgradeVal = Number(seekVal) || 0;
+    syncUi();
+    drawFrame();
+  } else {
+    triggerUpgradeBurst(lvl !== undefined ? lvl : null);
+  }
+};
+
+Promise.all(texPromises).then(() => {
+  window.__ready = !texFailed;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: texFailed ? 'maker-foil-preview-error' : 'maker-foil-preview-ready' }, '*');
+  }
+  if (RECORD) {
+    drawFrame();
+    return;
+  }
+  const t0 = performance.now();
+  let lastDraw = 0;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (document.hidden) return;
+    if (EMBED && !drag && targetYaw === null && upgradeStart === 0 && now - lastDraw < 38) return;
+    lastDraw = now;
+    const t = (now - t0) * 0.001;
+    borderTime = t;
+    phaseVal = (t * Math.PI * 2 / 3.0) % (Math.PI * 2);
+    if (upgradeStart > 0) {
+      const p = (now - upgradeStart) / 960;
+      if (p >= 1.0) { upgradeStart = 0; upgradeVal = 0.0; }
+      else { upgradeVal = p; }
+    }
+    const goalExp = explodeMode ? 1.0 : 0.0;
+    explodeT += (goalExp - explodeT) * 0.14;
+    if (Math.abs(goalExp - explodeT) < 0.002) explodeT = goalExp;
+    const goalDist = explodeMode ? (EMBED ? 3.46 : 3.85) : baseDist;
+    if (!drag && EMBED) dist += (goalDist - dist) * 0.10;
+    if (autoTilt) {
+      if (explodeMode) {
+        yaw = -0.58 + 0.24 * Math.sin(phaseVal * 0.7);
+        pitch = 0.18 + 0.06 * Math.sin(phaseVal * 1.4);
+      } else {
+        yaw = (EMBED ? 0.30 : 0.42) * Math.sin(phaseVal);
+        pitch = (EMBED ? 0.07 : 0.14) + (EMBED ? 0.06 : 0.12) * Math.sin(phaseVal * 2.0);
+      }
+    } else if (targetYaw !== null && targetPitch !== null) {
+      yaw += (targetYaw - yaw) * 0.14;
+      pitch += (targetPitch - pitch) * 0.14;
+      if (Math.abs(targetYaw - yaw) < 0.005 && Math.abs(targetPitch - pitch) < 0.005) {
+        yaw = targetYaw; pitch = targetPitch; targetYaw = null; targetPitch = null;
+      }
+    }
+    drawFrame();
+  }
+  requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>

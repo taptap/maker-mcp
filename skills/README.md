@@ -17,6 +17,7 @@
 | `maker-scene-furniture-workflow` | 场景家具独立入场模板：首尾帧动作参考                             |
 | `maker-sprite-stack-workflow`    | 精灵堆叠伪 3D 模板：四视图切层（俯视/横版车轮分离）与 UrhoX 接入 |
 | `maker-hd2d-scene-workflow`      | 横版 2.5D 景深光影模板：6 层 Plane.mdl + Zone 雾与实时光影       |
+| `maker-3d-foil-card-workflow`    | 3D 立体炫卡自定义模板：8 贴图编译、36 帧预览与 WebGL2/UrhoX 交付 |
 | `seedream-ui-workflow`           | 用 Seedream 图层分离把 UI 设计稿切成独立 PNG                     |
 | `ui-split`                       | 把 UI 设计稿切分为独立透明素材，保留 Bbox 与文字                 |
 | `lua-ui-to-json`                 | 把 UrhoX Lua UI 提取为 `.ui.json` 并诊断                         |

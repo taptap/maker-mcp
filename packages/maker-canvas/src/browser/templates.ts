@@ -2,6 +2,7 @@ import type { CanvasWorkflowTemplate, CanvasTemplateCoverAnimation } from '../co
 export type {
   CanvasWorkflowTemplate,
   CanvasTemplateCoverAnimation,
+  CanvasTemplateCoverPreview,
   CanvasTemplateSummary,
   CanvasTemplatePage,
 } from '../contracts.js';
@@ -25,6 +26,19 @@ export function templateCoverNode(
     return preview?.index !== undefined
       ? template.nodes.filter((node) => node.type === (preview.type || 'image'))[preview.index]
       : undefined;
+  }
+  const customPreviews = template.coverPreviews;
+  if (customPreviews?.length) {
+    const preview = customPreviews[slot];
+    if (!preview || !preview.nodeId) return;
+    const chosen = template.nodes.find((node) => node.id === preview.nodeId);
+    if (
+      chosen?.assetPath &&
+      (chosen.type === 'image' ||
+        (['animation', 'sequence'].includes(chosen.type) && chosen.frameSetInfo?.frames.length))
+    )
+      return chosen;
+    return;
   }
   if (slot !== 0) return;
   // An explicit choice wins when that card still holds something a cover can show.
@@ -67,6 +81,8 @@ export function templateCoverSource(
 ): string | undefined {
   const cover = template.builtin && templatePresentation(template.id).previews?.[slot]?.assetPath;
   if (cover) return cover;
+  const customCover = template.coverPreviews?.[slot]?.assetPath;
+  if (customCover) return customCover;
   if (slot === 0 && template.coverAssetPath) return template.coverAssetPath;
   return templateCoverNode(template, slot)?.assetPath;
 }
@@ -89,7 +105,8 @@ export function templateCoverAnimation(
   compact = false,
   slot = 0
 ): CanvasTemplateCoverAnimation | undefined {
-  const info = templateCoverNode(template, slot)?.frameSetInfo;
+  const info =
+    template.coverPreviews?.[slot]?.frameSetInfo || templateCoverNode(template, slot)?.frameSetInfo;
   if (!info?.frames.length) return;
   let durationMs = 0;
   const ends = info.frames.map((frame) => (durationMs += frame.duration ?? 1000 / info.fps));
@@ -253,9 +270,12 @@ export function createCanvasTemplateModel(createId: () => string = () => crypto.
       '7e1cb6ad-732f-4dc3-a951-000000000029',
       '7e1cb6ad-732f-4dc3-a951-000000000030',
     ]);
+    const sampleReadySkillIds = new Set(['maker-3d-foil-card-workflow']);
     const reuseSampleAssets =
       Boolean(template.previewChapters?.length) ||
-      (Boolean(template.builtin) && sampleReadyBuiltinIds.has(template.id));
+      (Boolean(template.builtin) && sampleReadyBuiltinIds.has(template.id)) ||
+      (Boolean(template.cliOnly) &&
+        Boolean(template.skills?.some((skill) => sampleReadySkillIds.has(skill))));
     const modelWorkflow = nodes.some((node) => node.type === 'model-views');
     const privateSources = template.builtin
       ? new Set<string>()

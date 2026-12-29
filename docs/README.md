@@ -33,3 +33,4 @@
 - `MAKER_UI_CANVAS_WORKFLOW.md`：画布内 UI 流程
 - `MAKER_CANVAS_IMAGE_FEATURES.md`：图片卡专用功能
 - `MAKER_ROOM_ARRIVAL_WORKFLOW.md`：房间到达流程
+- `MAKER_3D_FOIL_CARD_WORKFLOW.md`：3D 立体全息炫卡画布自定义模板与工作流

@@ -420,6 +420,7 @@ CanvasSourceSnapshot
 CanvasSpriteGen
 CanvasSummary
 CanvasTemplateCoverAnimation
+CanvasTemplateCoverPreview
 CanvasTemplateFlow
 CanvasTemplatePage
 CanvasTemplateSummary
