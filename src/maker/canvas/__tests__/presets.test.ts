@@ -66,6 +66,14 @@ test('lists portable presets without importing assets or creating a canvas', asy
     '看图生场景音效包 · 氛围+交互+剧情三件套',
     '视频配声与出海翻配 · 音画同播工作台',
     '经典方言配音工坊 · 单人名场面 + 四省穿插飙戏',
+    '卡牌专场：全息与金属炫卡展示手记',
+    '全息炫卡',
+    '卡牌动画入场',
+    '卡牌扇形轮转 UI 动效',
+    '卡牌双形态觉醒',
+    '飞舞扑克与卡牌粒子',
+    '五档品质框',
+    '金属质感炫卡',
   ]);
   expect(templates.every((template) => template.builtin && !('assets' in template))).toBe(true);
   expect(await files.list()).toEqual([]);
@@ -75,7 +83,7 @@ test('lists portable presets without importing assets or creating a canvas', asy
 test('new official templates follow UI slicing and can be reused in a fresh project', async () => {
   const catalog = (await files.listTemplatePage()).presets;
   const additions = catalog.filter((item) => item.isNew);
-  expect(additions).toHaveLength(19);
+  expect(additions).toHaveLength(27);
   expect(catalog[0].id).toBe(presetByNumber(15).id);
   expect(catalog.slice(1, additions.length + 1)).toEqual(additions);
   for (const item of additions) {

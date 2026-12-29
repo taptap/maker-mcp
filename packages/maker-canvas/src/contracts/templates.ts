@@ -1,6 +1,16 @@
 import type { CanvasNode, CanvasEdge } from './document.js';
 import type { CanvasPlatformScope } from './platform.js';
 
+export interface CanvasTemplateCoverPreview {
+  label: string;
+  /** Reference an existing template node as the cover preview source. */
+  nodeId?: string;
+  /** Dedicated cover image/spritesheet packed inside the template archive so workflow nodes stay clean. */
+  assetPath?: string;
+  /** Frame metadata when assetPath points to an animated spritesheet cover. */
+  frameSetInfo?: CanvasNode['frameSetInfo'];
+}
+
 export interface CanvasWorkflowTemplate extends CanvasPlatformScope {
   id: string;
   name: string;
@@ -15,6 +25,8 @@ export interface CanvasWorkflowTemplate extends CanvasPlatformScope {
   category?: string;
   /** Card whose saved result represents the template; falls back to the default cover choice. */
   coverNodeId?: string;
+  /** Optional multi-slot cover previews (up to 5 cards displayed side by side in the template list). */
+  coverPreviews?: CanvasTemplateCoverPreview[];
   /** Optional dedicated cover image for templates without an image card (e.g. audio/video). */
   coverAssetPath?: string;
   /** Optional reader labels for illustrated rows, ordered from top to bottom. */
@@ -45,6 +57,7 @@ export interface CanvasTemplateSummary extends CanvasPlatformScope {
   skills?: string[];
   nodeCount: number;
   hasCover: boolean;
+  coverPreviews?: Array<{ label: string; type?: 'image' | 'animation' }>;
   hasChapterPreview?: boolean;
   updatedAt: number;
 }

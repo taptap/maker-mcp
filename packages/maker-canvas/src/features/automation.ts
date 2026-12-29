@@ -64,6 +64,7 @@ export const CANVAS_COMMAND_ACTIONS = [
   'redo',
   'fill-slot',
   'replace-image',
+  'set-background',
 ];
 export function validateCanvasCommandStructure(value: unknown): CanvasCommand {
   // Hosts map INVALID_ARGS to "rejected, not executed"; every failure here precedes execution.

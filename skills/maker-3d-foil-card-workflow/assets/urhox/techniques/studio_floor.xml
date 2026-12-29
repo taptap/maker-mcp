@@ -1,0 +1,3 @@
+<technique vs="FoilStudioFloor" ps="FoilStudioFloor">
+  <pass name="base" />
+</technique>

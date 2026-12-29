@@ -13,7 +13,9 @@ import { demoResourceIdFromReference, demoResourceInfo } from '../demoResources.
 import { canvasImagePreview } from './canvasImagePreview.js';
 import { canvasImageModels } from './canvasImageModels.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { CANVAS_JSON_LIMIT, CanvasStoreError } from '../canvas/model.js';
 import { MakerCanvasFiles, type AudioProgress } from '../canvas/files.js';
@@ -108,12 +110,110 @@ export async function handleCanvasProjectRoute(options: {
     !suffix ||
     (!suffix.startsWith('canvases') &&
       suffix !== 'canvas-media' &&
+      !suffix.startsWith('canvas-foil-preview/') &&
       !suffix.startsWith('audio-characters'))
   )
     return false;
   const project = registry.resolve(key);
   const files = new MakerCanvasFiles(project.path);
   try {
+    const foilPreview = suffix.match(
+      /^canvas-foil-preview\/([A-Za-z0-9_-]{1,80})\/(web\/(?:index|entrance|gallery_ui|awakening|flying_cards_fx)\.html|textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm)))$/
+    );
+    if (foilPreview && method === 'GET') {
+      const cardDir = path.resolve(project.path, 'assets', 'FoilCard', foilPreview[1]);
+      if (!existsSync(cardDir)) throw new ConsoleError('3D 炫卡预览文件不存在。', 404);
+      const realCardDir = realpathSync(cardDir);
+      const targetFile = path.resolve(realCardDir, foilPreview[2]);
+      if (!existsSync(targetFile)) throw new ConsoleError('3D 炫卡预览文件不存在。', 404);
+      const realTarget = realpathSync(targetFile);
+      if (realTarget !== realCardDir && !realTarget.startsWith(realCardDir + path.sep))
+        throw new ConsoleError('预览路径无效。', 400);
+      const isHtml = foilPreview[2].endsWith('.html');
+      if (isHtml) {
+        const htmlBytes = readFileSync(realTarget);
+        const htmlText = htmlBytes.toString('utf8');
+        const scriptHashes: string[] = [];
+        const scriptRe = /<script>([\s\S]*?)<\/script>/g;
+        let match: RegExpExecArray | null;
+        while ((match = scriptRe.exec(htmlText)) !== null) {
+          scriptHashes.push(`'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`);
+        }
+        response.setHeader(
+          'Content-Security-Policy',
+          [
+            "default-src 'none'",
+            `script-src ${scriptHashes.join(' ') || "'none'"}`,
+            "style-src 'unsafe-inline'",
+            "img-src 'self' data: blob:",
+            "media-src 'self' blob:",
+            "connect-src 'self'",
+            "frame-src 'self'",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "frame-ancestors 'self'",
+          ].join('; ')
+        );
+        response.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': htmlBytes.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Embedder-Policy': 'credentialless',
+        });
+        response.end(htmlBytes);
+        return true;
+      }
+      const size = statSync(realTarget).size;
+      const isMp4 = foilPreview[2].endsWith('.mp4');
+      const isWebm = foilPreview[2].endsWith('.webm');
+      const contentType = isMp4 ? 'video/mp4' : isWebm ? 'video/webm' : 'image/png';
+      if (isMp4 || isWebm) {
+        const rangeHeader = request.headers.range;
+        if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+          const [rawStart, rawEnd] = rangeHeader.slice(6).split('-');
+          const start = rawStart ? Math.max(0, Number.parseInt(rawStart, 10) || 0) : 0;
+          const end = rawEnd
+            ? Math.min(size - 1, Number.parseInt(rawEnd, 10) || size - 1)
+            : size - 1;
+          if (start >= size || start > end) {
+            response.writeHead(416, { 'Content-Range': `bytes */${size}` });
+            response.end();
+            return true;
+          }
+          response.writeHead(206, {
+            'Content-Type': contentType,
+            'Content-Range': `bytes ${start}-${end}/${size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+          });
+          await pipeline(createReadStream(realTarget, { start, end }), response);
+          return true;
+        }
+        response.writeHead(200, {
+          'Content-Type': contentType,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': size,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        });
+        await pipeline(createReadStream(realTarget), response);
+        return true;
+      }
+      response.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': size,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      });
+      await pipeline(createReadStream(realTarget), response);
+      return true;
+    }
     const characters = suffix.match(/^(?:canvases\/)?audio-characters(?:\/([a-zA-Z0-9_-]+))?$/);
     if (characters) {
       const id = characters[1];

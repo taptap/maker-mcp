@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>{{CARD_TITLE}} · 3D 卡牌破空入场大招融合演出</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #04050a; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .hud {
+    position: fixed; top: 14px; left: 14px; width: 312px; z-index: 8;
+    background: rgba(8, 10, 18, 0.84); backdrop-filter: blur(12px);
+    border: 1px solid rgba(216, 180, 254, 0.34); border-radius: 12px; padding: 12px 14px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+  }
+  .hud.hidden { display: none; }
+  .hud h2 { font-size: 14px; color: #fde68a; margin-bottom: 4px; }
+  .hud p { font-size: 11px; color: #94a3b8; line-height: 1.5; margin-bottom: 10px; }
+  .stage-pill {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 8;
+    padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.4px;
+    background: rgba(9, 12, 22, 0.78); backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.18); color: #f8fafc;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.48); white-space: nowrap; pointer-events: none;
+    transition: border-color .25s ease, color .25s ease, opacity .25s ease;
+  }
+  .controls {
+    position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 8;
+    display: flex; align-items: center; justify-content: center; gap: 5px; flex-wrap: nowrap;
+    padding: 5px 8px; border-radius: 999px;
+    background: rgba(8, 10, 18, 0.80); backdrop-filter: blur(10px);
+    border: 1px solid rgba(251, 191, 36, 0.30); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  }
+  .controls button, .controls select {
+    padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08); color: #f1f5f9; font-size: 10.5px; cursor: pointer;
+    line-height: 1.3; white-space: nowrap;
+  }
+  .controls button.primary {
+    background: linear-gradient(90deg, #a855f7, #ec4899); border-color: rgba(244, 114, 182, 0.7);
+    color: #ffffff; font-weight: 700;
+  }
+  .controls button.active { background: #f59e0b; color: #111827; border-color: #fbbf24; font-weight: 700; }
+  .controls select { background: rgba(15, 20, 34, 0.92); }
+  .err {
+    display: none; position: fixed; inset: 0; align-items: center; justify-content: center;
+    background: rgba(5, 7, 14, 0.92); z-index: 20; padding: 24px; text-align: center;
+  }
+  .err.show { display: flex; }
+  @media(max-width:440px){
+    .controls { left:3px; right:3px; padding:4px 2px; gap:2px; }
+    .controls button,.controls select { padding:5px 3px; font-size:clamp(8px,3.1vw,10.5px); }
+    .controls select { min-width:0; max-width:27%; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud" id="hud">
+  <h2>{{CARD_TITLE}}</h2>
+  <p>严格还原 4 幕电影级卡牌入场演出：① 卡背降临+镜面底光翻正 → ② 卡框隐退，主体/武器独立占屏释放大招（破开虚空裂隙 / 展开圣翼羽落 / 棱镜星爆）→ ③ 闪白爆点锁定融合入框 → ④ 3D 旋转展示与自由拖拽。</p>
+</div>
+<div class="stage-pill" id="stagePill">① 卡牌降临 · 翻转蓄力</div>
+<div class="controls" id="controls">
+  <button id="btnReplay" class="primary" type="button">▶ 重播大招</button>
+  <select id="styleSel" aria-label="大招演出风格">
+    <option value="void">虚空斩裂（破空裂隙）</option>
+    <option value="holy">圣翼降临（光翼羽落）</option>
+    <option value="prism">棱镜星爆（能量洪流）</option>
+  </select>
+  <button id="btnVideo" type="button" hidden>🎬 AI大招:开</button>
+  <button id="btnLoop" class="active" type="button">循环:开</button>
+</div>
+<div class="err" id="errBox"><p id="errMsg">无法初始化 WebGL2 渲染器。</p></div>
+<script>
+'use strict';
+const CARD_CONFIG = {{CARD_CONFIG_JSON}};
+const TEX_SOURCES = {{TEX_SOURCES_JSON}};
+
+const qs = new URLSearchParams(location.search);
+const EMBED = qs.get('embed') === '1';
+const CHROME_OFF = qs.get('chrome') === '0';
+if (EMBED || CHROME_OFF) document.getElementById('hud').classList.add('hidden');
+if (CHROME_OFF) {
+  document.getElementById('controls').style.display = 'none';
+  document.getElementById('stagePill').style.display = 'none';
+}
+
+const canvas = document.getElementById('c');
+const stagePill = document.getElementById('stagePill');
+const styleSel = document.getElementById('styleSel');
+const btnReplay = document.getElementById('btnReplay');
+const btnLoop = document.getElementById('btnLoop');
+
+const STYLE_INDEX = { void: 0, holy: 1, wing: 1, prism: 2, beam: 2 };
+const STYLE_NAMES = ['void', 'holy', 'prism'];
+let modeIdx = STYLE_INDEX[(qs.get('style') || 'void').toLowerCase()] ?? 0;
+styleSel.value = STYLE_NAMES[modeIdx];
+let autoLoop = qs.get('loop') !== '0';
+
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+if (!gl) {
+  document.getElementById('errBox').classList.add('show');
+  throw new Error('WebGL2 unavailable');
+}
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function link(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const vfxProg = link(`#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.9999, 1.0);
+}`, `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform vec2 uRes;
+uniform sampler2D uUltVideo;
+uniform float uMovie;
+uniform float uTime, uActTime, uMode, uUlt, uFlash, uSpot, uLayer;
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.5);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+float fbm(vec2 p) {
+  float s = 0.0, a = 0.52;
+  for (int i = 0; i < 4; i++) {
+    s += a * vnoise(p);
+    p = p * 2.15 + vec2(13.7, 7.3);
+    a *= 0.5;
+  }
+  return s;
+}
+
+vec3 themePrimary(float m) {
+  if (m < 0.5) return vec3(0.76, 0.24, 1.00);
+  if (m < 1.5) return vec3(0.42, 0.82, 1.00);
+  return vec3(0.32, 1.00, 0.36);
+}
+vec3 themeCore(float m) {
+  if (m < 0.5) return vec3(1.00, 0.88, 1.00);
+  if (m < 1.5) return vec3(0.95, 0.99, 1.00);
+  return vec3(0.94, 1.00, 0.78);
+}
+
+vec3 renderVoidRift(vec2 uv, float ult, float t) {
+  if (ult <= 0.001) return vec3(0.0);
+  float c = cos(0.78), s = sin(0.78);
+  vec2 rp = mat2(c, -s, s, c) * uv;
+  float openAmt = smoothstep(0.08, 0.58, ult) * (1.0 - smoothstep(0.84, 1.0, ult));
+  float halfLen = mix(0.08, 0.72, smoothstep(0.02, 0.42, ult));
+  float xNorm = abs(rp.x) / max(0.05, halfLen);
+  float taper = clamp(1.0 - xNorm * xNorm, 0.0, 1.0);
+
+  float jag1 = (fbm(vec2(rp.x * 9.0, t * 4.5)) - 0.5) * 0.095 * (0.35 + 0.65 * openAmt);
+  float jag2 = (fbm(vec2(rp.x * 22.0 + 5.1, -t * 7.0)) - 0.5) * 0.036;
+  float yShifted = rp.y + jag1 + jag2 + 0.008 * sin(91.0*rp.x + 41.0*t) * openAmt;
+  float halfGap = (0.006 + 0.145 * openAmt) * pow(taper, 0.75);
+
+  float edgeDist = abs(abs(yShifted) - halfGap);
+  float inside = smoothstep(halfGap + 0.015, max(0.0, halfGap - 0.02), abs(yShifted)) * step(xNorm, 1.02);
+
+  float rimCore = exp(-edgeDist * 135.0) * smoothstep(1.12, 0.75, xNorm);
+  float rimGlow = exp(-edgeDist * 24.0) * smoothstep(1.22, 0.60, xNorm);
+
+  float tendril = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float ang = (fi / 6.0) * 6.28318 + 0.4;
+    vec2 dir = vec2(cos(ang), sin(ang));
+    vec2 tp = vec2(dot(rp, dir), dot(rp, vec2(-dir.y, dir.x)));
+    float n = (fbm(vec2(tp.x * 14.0 + fi * 3.1, t * 8.0)) - 0.5) * 0.065;
+    float d = abs(tp.y + n);
+    float seg = smoothstep(0.05, 0.18, tp.x) * smoothstep(0.58 * openAmt + 0.12, 0.12, tp.x);
+    tendril += (exp(-d * 180.0) * 0.85 + exp(-d * 42.0) * 0.35) * seg;
+  }
+
+  float slashFlash = exp(-abs(rp.y) * 95.0) * smoothstep(0.24, 0.02, ult) * smoothstep(0.0, 0.05, ult);
+  vec3 col = vec3(0.0);
+  col += vec3(0.84, 0.28, 1.0) * (rimGlow * 1.15 + tendril * 0.75);
+  col += vec3(1.0, 0.90, 1.0) * (rimCore * 1.55 + tendril * 0.95 + slashFlash * 2.2);
+  col += vec3(0.26, 0.05, 0.42) * inside * (0.25 + 0.35 * fbm(rp * 6.0 - vec2(0.0, t * 2.0)));
+  return col * smoothstep(0.0, 0.06, ult) * (1.0 - smoothstep(0.90, 1.0, ult));
+}
+
+vec3 renderHolyWings(vec2 uv, float ult, float t) {
+  if (ult <= 0.001) return vec3(0.0);
+  float spread = smoothstep(0.05, 0.45, ult) * (1.0 - smoothstep(0.84, 1.0, ult));
+  vec2 sym = vec2(abs(uv.x), uv.y);
+
+  float r = length(uv);
+  float halo1 = exp(-abs(r - (0.22 + 0.24 * spread)) * 36.0) * 1.15;
+  float halo2 = exp(-abs(r - (0.14 + 0.38 * fract(ult * 1.8))) * 28.0) * (1.0 - fract(ult * 1.8)) * 0.85;
+  float sunburst = pow(max(0.0, 0.5 + 0.5 * cos(atan(uv.y, uv.x) * 16.0 + t * 1.4)), 4.0) * exp(-r * 2.6) * 0.55;
+
+  float wing = 0.0;
+  for (int i = 0; i < 7; i++) {
+    float fi = float(i);
+    float fFrac = fi / 6.0;
+    float wLen = mix(0.68, 0.34, fFrac) * spread;
+    float ang = mix(0.26, -0.58, fFrac) + 0.06 * sin(t * 3.2 - fi * 0.4);
+    vec2 anchor = vec2(0.10, 0.06 - fFrac * 0.09);
+    vec2 d = sym - anchor;
+    float ca = cos(ang), sa = sin(ang);
+    vec2 fp = vec2(d.x * ca + d.y * sa, -d.x * sa + d.y * ca);
+    fp.y -= 0.07 * sin(clamp(fp.x / max(0.08, wLen), 0.0, 1.0) * 3.14159);
+    float along = clamp(fp.x / max(0.05, wLen), 0.0, 1.0);
+    float width = (0.048 - fFrac * 0.005) * sin(along * 3.14159) + 0.008;
+    float featherMask = smoothstep(width + 0.018, width * 0.25, abs(fp.y)) * step(0.0, fp.x) * step(fp.x, wLen * 1.04);
+    float featherGlow = exp(-abs(fp.y) * 24.0) * step(0.0, fp.x) * smoothstep(wLen * 1.2, 0.0, fp.x);
+    wing = max(wing, featherMask * 0.92 + featherGlow * 0.35);
+  }
+
+  float feathers = 0.0;
+  for (int i = 0; i < 14; i++) {
+    float fi = float(i);
+    float sx = (hash21(vec2(fi, 2.3)) - 0.5) * 1.25;
+    float sy = fract(hash21(vec2(fi, 9.7)) - t * 0.22 - ult * 0.35) * 1.3 - 0.65;
+    vec2 fp = uv - vec2(sx + 0.06 * sin(t * 2.5 + fi), sy);
+    float ang = fi * 0.9 + sin(t * 2.0 + fi) * 0.5;
+    vec2 rfp = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * fp;
+    float fm = exp(-length(rfp * vec2(1.0, 3.6)) * 42.0);
+    feathers += fm * 0.75;
+  }
+
+  vec3 col = vec3(0.46, 0.84, 1.0) * (halo1 * 0.95 + halo2 + sunburst + wing * 0.85);
+  col += vec3(0.96, 0.99, 1.0) * (wing * 0.72 + halo1 * 0.65 + feathers);
+  return col * spread;
+}
+
+// The same local diagonal drives the stroke, the afterimage and the fracture.
+vec3 slashTrail(vec2 uv, float u) {
+  float cut = smoothstep(.29,.46,u);
+  vec2 q = mat2(.7109,-.7033,.7033,.7109)*uv;
+  float head = mix(.64,-.67,cut);
+  float trail = q.x-head;
+  float arc = q.y - .48*q.x*q.x + .046;
+  float taper = 1.-smoothstep(.0,.73,abs(q.x));
+  float shape = smoothstep(-.06,.01,trail)*(1.-smoothstep(.12,1.2,trail));
+  float width = .005 + .057*taper*shape;
+  float smear = exp(-abs(arc-width*.55)/width);
+  float fringe = exp(-abs(arc)*184.)+.45*exp(-abs(arc-.082*taper)*210.);
+  vec3 stroke=(vec3(.62,.14,1.)*smear*1.65+vec3(1.,.92,1.)*fringe*2.)*shape*taper;
+  return stroke*smoothstep(.25,.32,u)*(1.-smoothstep(.46,.56,u));
+}
+vec3 storm(vec2 p, float u, float t) {
+  float fire=smoothstep(.25,.34,u)*(1.-smoothstep(.70,.81,u));
+  if (fire<.001) return vec3(0.);
+  vec3 color=vec3(0.);
+  float r=length(p),angle=atan(p.y,p.x+.00001);
+  for(int i=0;i<5;i++){
+    float j=float(i)-2.;
+    vec2 q=vec2(p.x-.13*j-.035*sin(t*4.+j*2.)+.16*p.y,p.y);
+    float d=abs(q.x);
+    float noise=fbm(vec2(28.*q.x,q.y*5.-t*7.+j*13.));
+    float arc=abs(q.x+(noise-.5)*.17);
+    vec3 neon=mix(vec3(.29,.19,1.),vec3(.04,.94,1.),.5+.5*sin(j*2.+t));
+    color+=neon*(exp(-d*30.)*noise*.82+exp(-arc*69.)*.8)+vec3(.96,.95,1.)*exp(-arc*410.);
+  }
+  float crossD=min(abs(p.y-.64*p.x+.055*sin(t*5.)),abs(p.y+.64*p.x));
+  color+=vec3(.92,.48,1.)*(exp(-crossD*29.)+.86*exp(-crossD*210.));
+  float sector=floor(angle*26.);
+  float dust=fract(r*2.8-t*1.85+hash21(vec2(sector,8.)))-.5;
+  float speck=abs(fract(angle*26.)-.5)*r;
+  color+=vec3(.74,1.,1.)*exp(-abs(dust)*17.-speck*106.)*1.94;
+  return color*fire*(.65+.17*sin(t*13.));
+}
+
+void main() {
+  vec2 uv = (vUv - 0.5) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
+  vec3 pCol = themePrimary(uMode);
+  vec3 cCol = themeCore(uMode);
+
+  if (uLayer > 1.5) {
+    // Contain the full 3:4 plate. Outside it, resolve to the same dark stage.
+    vec2 frame = vec2(.75,1.) * min(1.,uRes.x/(.75*uRes.y));
+    vec2 q = uv / frame + .5;
+    vec2 margin = min(q, 1.-q);
+    float edge = smoothstep(0.,.064,min(margin.x,margin.y));
+    vec3 ink = texture(uUltVideo,vec2(q.x,1.-q.y)).rgb;
+    float peak = max(ink.r,max(ink.g,ink.b));
+    vec3 stage = vec3(3.,4.,8.)/255.;
+    vec3 film = mix(stage,ink,edge*smoothstep(.023,.091,peak));
+    float halo = exp(-abs(length(uv)-.32)*16.)*sin(uUlt*3.14159);
+    fragColor = vec4(film+pCol*halo*.045,uMovie);
+    return;
+  }
+  if (uLayer > 0.5) {
+    vec3 add = vec3(0.0);
+    float flareAmt = uFlash;
+    float horiz = exp(-abs(uv.y) * 58.0) * exp(-abs(uv.x) * 2.4) * flareAmt;
+    float radial = exp(-length(uv) * 5.2) * flareAmt;
+    float ring = exp(-abs(length(uv) - (0.12 + 0.65 * (1.0 - flareAmt))) * 34.0) * flareAmt;
+    add += pCol * (horiz * 0.95 + radial * 0.85 + ring * 1.15);
+    add += cCol * (horiz * 0.85 + radial * 1.25);
+    if (uUlt > 0.02) {
+      for (int i = 0; i < 18; i++) {
+        float fi = float(i);
+        float a = fi * 2.39996 + uTime * 0.6;
+        float rr = fract(hash21(vec2(fi, 3.7)) + uUlt * 1.2) * 0.72;
+        vec2 mp = vec2(cos(a) * rr * 1.15, sin(a) * rr * 0.85);
+        float d = length(uv - mp);
+        add += mix(pCol, cCol, 0.55) * exp(-d * 115.0) * sin(uUlt * 3.14159) * 0.75;
+      }
+    }
+    if (uMode < 0.5) {
+      add += slashTrail(uv,uUlt);
+    } else if (uMode > 1.5) {
+      add += storm(uv,uUlt,uTime);
+    }
+    fragColor = vec4(add, clamp(max(max(add.r, add.g), add.b), 0.0, 1.0));
+    return;
+  }
+
+  vec3 col = vec3(0.012, 0.014, 0.024);
+  vec2 floorP = (uv - vec2(0.0, -0.42)) * vec2(1.15, 3.2);
+  float floorPool = exp(-dot(floorP, floorP) * 2.2) * uSpot;
+  float floorHot = exp(-dot(floorP * vec2(1.4, 2.2), floorP * vec2(1.4, 2.2)) * 3.8) * uSpot;
+  col += pCol * floorPool * 0.78 + cCol * floorHot * 0.46;
+
+  if (uMode < 0.5) {
+    float split = smoothstep(.41,.91,uUlt);
+    col += renderVoidRift(uv,split,uTime);
+    if (split>.0 && split<1.) {
+      vec2 g = vec2(atan(uv.y,uv.x+.0001)*12.,length(uv)*3.-split*2.);
+      vec2 cell = fract(g)-.5;
+      float chip = max(0.,1.-abs(cell.x)*6.-abs(cell.y)*4.);
+      col += vec3(.71,.45,1.)*chip*step(.54,hash21(floor(g)))*sin(split*3.14159)*1.8;
+    }
+  }
+  else if (uMode < 1.5) col += renderHolyWings(uv, uUlt, uTime);
+  else col += vec3(.18,.44,1.)*exp(-length(uv)*3.)*sin(uUlt*3.14159);
+
+  for (int i = 0; i < 16; i++) {
+    float fi = float(i);
+    vec2 sp = (vec2(hash21(vec2(fi, 1.9)), hash21(vec2(fi, 6.4))) - 0.5) * vec2(1.3, 1.0);
+    sp.y += sin(uTime + fi) * 0.02;
+    col += mix(pCol, cCol, 0.5) * exp(-length(uv - sp) * 140.0) * 0.28;
+  }
+  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`);
+
+const cardProg = link(`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNorm;
+layout(location=2) in vec2 aUv;
+uniform mat4 uProj, uView, uModel;
+uniform vec3 uLocalCam;
+out vec2 vUv;
+out vec3 vWPos, vWNorm, vLocalPos, vLocalCam;
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vWPos = wp.xyz;
+  vWNorm = mat3(uModel) * aNorm;
+  vLocalPos = aPos;
+  vLocalCam = uLocalCam;
+  vUv = aUv;
+  gl_Position = uProj * uView * wp;
+}`, `#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec3 vWPos, vWNorm, vLocalPos, vLocalCam;
+uniform sampler2D uPrint, uMask, uLight, uBg, uRepair, uRev, uFinish, uPhaseMap;
+uniform vec2 uEye;
+uniform vec3 uAccentCool, uAccentWarm, uFaceProtect;
+uniform float uCharge;
+uniform float uPhase, uDepth, uHolo, uPart, uMode, uFade, uRimBoost, uUseWeaponOnly, uReflect;
+out vec4 fragColor;
+
+vec3 spectrum(float x) {
+  return 0.50 + 0.50 * cos(6.2831853 * (x + vec3(0.0, 0.33, 0.67)));
+}
+vec3 themePrimary(float m) {
+  if (m < 0.5) return vec3(0.80, 0.28, 1.00);
+  if (m < 1.5) return vec3(0.46, 0.86, 1.00);
+  return vec3(0.36, 1.00, 0.42);
+}
+
+void main() {
+  if (uPart > 1.5 && uPart < 2.5) {
+    vec3 N = normalize(vWNorm);
+    float ndl = max(dot(N, normalize(vec3(0.4, 0.7, 0.85))), 0.0);
+    vec3 edgeCol = mix(vec3(0.35, 0.28, 0.16), vec3(1.0, 0.90, 0.64), 0.35 + 0.65 * ndl);
+    edgeCol += themePrimary(uMode) * 0.25;
+    fragColor = vec4(edgeCol, uFade);
+    return;
+  }
+
+  vec2 st = vUv;
+  vec2 p = (st - 0.5) * vec2(1.0, 1.5);
+  float u = dot(p, vec2(0.84, -0.54)) + dot(uEye, vec2(1.42, 0.95));
+  float v = dot(p, vec2(0.54,  0.84)) + dot(uEye, vec2(-0.82, 1.28));
+  float beam = exp2(-pow((u - 0.06) * 4.4, 2.0)) + 0.68 * exp2(-pow((u + 0.54) * 5.8, 2.0));
+  vec3 rainbow = spectrum(1.38 * u + 0.44 * v + 0.15);
+  vec3 pCol = themePrimary(uMode);
+
+  if (uPart > 2.5) {
+    vec2 buv = vec2(st.x, 1.0 - st.y);
+    vec4 m = texture(uMask, buv);
+    float subjectMask = uUseWeaponOnly > 0.5
+      ? m.g
+      : max(m.r, m.g);
+    subjectMask *= (1.0 - m.a * 0.96);
+    float alpha = smoothstep(0.26, 0.58, subjectMask) * uFade;
+    if (alpha < 0.02) discard;
+
+    vec3 col = texture(uPrint, buv).rgb;
+    float px = 0.008;
+    float sL = max(texture(uMask, clamp(buv + vec2(-px, 0.0), 0.0, 1.0)).r, texture(uMask, clamp(buv + vec2(-px, 0.0), 0.0, 1.0)).g);
+    float sR = max(texture(uMask, clamp(buv + vec2( px, 0.0), 0.0, 1.0)).r, texture(uMask, clamp(buv + vec2( px, 0.0), 0.0, 1.0)).g);
+    float sU = max(texture(uMask, clamp(buv + vec2(0.0, -px), 0.0, 1.0)).r, texture(uMask, clamp(buv + vec2(0.0, -px), 0.0, 1.0)).g);
+    float sD = max(texture(uMask, clamp(buv + vec2(0.0,  px), 0.0, 1.0)).r, texture(uMask, clamp(buv + vec2(0.0,  px), 0.0, 1.0)).g);
+    float rim = smoothstep(0.06, 0.45, subjectMask - min(min(sL, sR), min(sU, sD)));
+    col += mix(pCol, vec3(1.0), 0.42) * rim * (0.75 + 1.15 * uRimBoost);
+    col += mix(pCol, rainbow, 0.48) * beam * 0.22 * uHolo;
+    col += pCol * uRimBoost * 0.14;
+    if (uCharge > .001) {
+      float current = abs(fract((buv.x+buv.y)*4. + .17*sin(68.*buv.y+uPhase*21.)-uPhase*2.)-.5);
+      vec3 tint = uMode < .5 ? vec3(.75,.36,1.) : vec3(.33,.91,1.);
+      col += uCharge*(tint*(rim*1.8+.24)+vec3(.93,.89,1.)*exp(-current*33.));
+    }
+    fragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+    return;
+  }
+
+  if (uPart > 0.5) {
+    vec2 buv = vec2(1.0 - st.x, 1.0 - st.y);
+    vec3 ink = texture(uRev, buv).rgb;
+    vec4 fin = texture(uFinish, buv);
+    float bone = min(1.0, fin.g * 2.0);
+    float eyeGlow = max(0.0, fin.g * 2.0 - 1.0);
+    vec3 col = ink * 0.96;
+    col += mix(vec3(1.0, 0.84, 0.46), pCol, 0.28) * bone * (0.28 + 0.82 * beam) * uHolo;
+    col += pCol * eyeGlow * 0.85;
+    if (uReflect > 0.5) {
+      float rf = smoothstep(0.55, 0.02, st.y) * 0.34;
+      fragColor = vec4(col * rf, rf * uFade);
+      return;
+    }
+    fragColor = vec4(clamp(col, 0.0, 1.0), uFade);
+    return;
+  }
+
+  vec2 baseUv = vec2(st.x, 1.0 - st.y);
+  vec3 viewDir = normalize(vLocalCam - vLocalPos);
+  vec2 raySlope = vec2(-viewDir.x, viewDir.y) / max(viewDir.z, 0.42);
+  vec2 rayUv = raySlope * vec2(1.0, 0.667) * uDepth;
+
+  vec2 uvBg     = clamp((baseUv - 0.5) * 0.92 + 0.5 + rayUv * 0.088, vec2(0.002), vec2(0.998));
+  vec2 uvFig    = clamp(baseUv + rayUv * 0.022, vec2(0.002), vec2(0.998));
+  vec2 uvWeapon = clamp(baseUv - rayUv * 0.014, vec2(0.002), vec2(0.998));
+
+  vec4 mFig    = texture(uMask, uvFig);
+  vec4 mWeapon = texture(uMask, uvWeapon);
+  vec4 mFrame  = texture(uMask, baseUv);
+
+  vec3 col = texture(uBg, uvBg).rgb * 0.95;
+  col += mix(pCol, rainbow, 0.65) * max(texture(uLight, uvBg).r, 0.22) * (0.16 + 0.52 * beam) * uHolo;
+  col = mix(col, texture(uRepair, uvFig).rgb, mFig.r);
+  col = mix(col, texture(uPrint, uvWeapon).rgb, max(mWeapon.g, mWeapon.b * (1.0 - mFrame.a)));
+  col = mix(col, texture(uPrint, baseUv).rgb, mFrame.a);
+
+  float faceD = length((uvFig - uFaceProtect.xy) * vec2(1.15, 1.48));
+  float faceKeep = 1.0 - uFaceProtect.z * (1.0 - smoothstep(0.085, 0.155, faceD));
+  vec4 lt = texture(uLight, baseUv);
+  col += mix(pCol, rainbow, 0.62) * (lt.b * mWeapon.g + lt.a * mFrame.a + lt.g * mFig.r * 0.55) * (0.28 + 0.95 * beam) * faceKeep * uHolo;
+  vec2 pc = abs(baseUv - 0.5) * vec2(2.0, 2.0);
+  float edgeGlow = smoothstep(0.92, 0.995, max(pc.x, pc.y));
+  col += mix(pCol, vec3(1.0), 0.45) * edgeGlow * (0.45 + 1.25 * uRimBoost);
+  col += vec3(1.0) * uRimBoost * 0.55;
+
+  if (uReflect > 0.5) {
+    float rf = smoothstep(0.55, 0.02, st.y) * 0.34;
+    fragColor = vec4(col * rf, rf * uFade);
+    return;
+  }
+  fragColor = vec4(clamp(col, 0.0, 1.0), uFade);
+}`);
+
+function makeMesh(pos, norm, uv, idx) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  function buf(arr, loc, sz) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0);
+  }
+  buf(pos, 0, 3); buf(norm, 1, 3); buf(uv, 2, 2);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  return { vao, count: idx.length };
+}
+
+const Wc = 0.54, Hc = 0.81, Th = 0.024;
+const frontMesh = makeMesh([-Wc,-Hc,Th, Wc,-Hc,Th, Wc,Hc,Th, -Wc,Hc,Th], [0,0,1, 0,0,1, 0,0,1, 0,0,1], [0,0, 1,0, 1,1, 0,1], [0,1,2, 0,2,3]);
+const backMesh  = makeMesh([Wc,-Hc,-Th, -Wc,-Hc,-Th, -Wc,Hc,-Th, Wc,Hc,-Th], [0,0,-1, 0,0,-1, 0,0,-1, 0,0,-1], [0,0, 1,0, 1,1, 0,1], [0,1,2, 0,2,3]);
+const eP=[], eN=[], eU=[], eI=[];
+function addEdge(p0,p1,p2,p3,n){ const o=eP.length/3; eP.push(...p0,...p1,...p2,...p3); eN.push(...n,...n,...n,...n); eU.push(0,0,1,0,1,1,0,1); eI.push(o,o+1,o+2,o,o+2,o+3); }
+addEdge([Wc,-Hc,Th],[Wc,-Hc,-Th],[Wc,Hc,-Th],[Wc,Hc,Th],[1,0,0]);
+addEdge([-Wc,-Hc,-Th],[-Wc,-Hc,Th],[-Wc,Hc,Th],[-Wc,Hc,-Th],[-1,0,0]);
+addEdge([-Wc,Hc,Th],[Wc,Hc,Th],[Wc,Hc,-Th],[-Wc,Hc,-Th],[0,1,0]);
+addEdge([-Wc,-Hc,-Th],[Wc,-Hc,-Th],[Wc,-Hc,Th],[-Wc,-Hc,Th],[0,-1,0]);
+const edgeMesh = makeMesh(eP, eN, eU, eI);
+const emptyVao = gl.createVertexArray();
+
+const T = {};
+let useWeaponOnly = 0.0;
+const reqKeys = ['print', 'mask', 'light', 'bg', 'repair', 'rev', 'finish', 'phaseMap'];
+const texPromises = reqKeys.map((k) => new Promise((resolve) => {
+  const tx = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tx);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([16, 20, 30, 255]));
+  T[k] = tx;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.addEventListener('load', () => {
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    resolve();
+  });
+  img.addEventListener('error', () => resolve());
+  img.src = TEX_SOURCES[k];
+}));
+
+function persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), nf = 1 / (n - f); return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) * nf, -1, 0, 0, 2 * f * n * nf, 0]); }
+function norm(a) { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }
+function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function dot(a, b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+function lookAt(e, c, u) { const z = norm([e[0]-c[0], e[1]-c[1], e[2]-c[2]]), x = norm(cross(u, z)), y = cross(z, x); return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1]); }
+function xform(rx, ry, rz, tx, ty, tz, sc) {
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+  return new Float32Array([
+    (cy*cz)*sc, (cx*sz + sx*sy*cz)*sc, (sx*sz - cx*sy*cz)*sc, 0,
+    (-cy*sz)*sc, (cx*cz - sx*sy*sz)*sc, (sx*cz + cx*sy*sz)*sc, 0,
+    (sy)*sc, (-sx*cy)*sc, (cx*cy)*sc, 0,
+    tx, ty, tz, 1
+  ]);
+}
+function smooth(a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1, t = Math.max(0, Math.min(1, x)); return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
+
+let W = 0, H = 0;
+function resize() {
+  const dpr = Math.min(EMBED ? 1.5 : 2, devicePixelRatio || 1);
+  W = Math.floor(innerWidth * dpr); H = Math.floor(innerHeight * dpr);
+  canvas.width = W; canvas.height = H;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const CYCLE_SEC = 8.8;
+let seekSec = null;
+const btnVideo = document.getElementById('btnVideo');
+const ultVideo = TEX_SOURCES.ultVideo ? document.createElement('video') : null;
+const movieTexture = gl.createTexture();
+gl.activeTexture(gl.TEXTURE8);
+gl.bindTexture(gl.TEXTURE_2D, movieTexture);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.activeTexture(gl.TEXTURE0);
+let useVideo = !!ultVideo && qs.get('video') !== '0';
+let videoFailed = false, playPending = false, movieBlend = 0, movieStamp = 0;
+function syncVideoBtn() {
+  btnVideo.hidden = !ultVideo;
+  btnVideo.textContent = videoFailed ? '🎬 重试' : '🎬 AI大招:' + (useVideo ? '开' : '关');
+  btnVideo.setAttribute('aria-pressed', String(useVideo && !videoFailed));
+}
+function failVideo() {
+  videoFailed = true;
+  ultVideo.pause();
+  syncVideoBtn();
+}
+if (ultVideo) {
+  ultVideo.hidden = true;
+  ultVideo.muted = true;
+  ultVideo.playsInline = true;
+  ultVideo.preload = 'auto';
+  ultVideo.crossOrigin = 'anonymous';
+  ultVideo.addEventListener('error', failVideo);
+  document.body.append(ultVideo);
+  if (useVideo) ultVideo.src = TEX_SOURCES.ultVideo;
+  btnVideo.addEventListener('click', () => {
+    useVideo = videoFailed || !useVideo;
+    if (useVideo && (videoFailed || !ultVideo.src)) {
+      videoFailed = false;
+      ultVideo.src = TEX_SOURCES.ultVideo;
+    }
+    syncVideoBtn();
+    replay();
+  });
+}
+syncVideoBtn();
+
+// Use the entrance clock, including explicit seeks, as the sole transport clock.
+function syncMovie(t, now) {
+  if (!ultVideo || !useVideo || videoFailed || t < 1.35 || t >= 6.06) {
+    if (ultVideo && !ultVideo.paused) ultVideo.pause();
+    if (useVideo && !videoFailed && t < 1.35 && ultVideo.readyState >= 1 && ultVideo.currentTime > .01) ultVideo.currentTime = 0;
+    movieBlend = 0;
+    movieStamp = now;
+    return 0;
+  }
+  const dur = Number.isFinite(ultVideo.duration) ? ultVideo.duration : 4;
+  const end = Math.max(0, dur - .05);
+  const desired = Math.max(0, Math.min(end, t - 1.5));
+  const playing = seekSec === null && t >= 1.5 && t < 5.5 && desired < end;
+  if (!playing && !ultVideo.paused) ultVideo.pause();
+  if (ultVideo.readyState >= 1 && Math.abs(ultVideo.currentTime - desired) > (playing ? .16 : .002)
+      && (!ultVideo.seeking || seekSec !== null)) ultVideo.currentTime = desired;
+  if (playing && ultVideo.paused && !playPending && ultVideo.readyState >= 2) {
+    playPending = true;
+    ultVideo.play().catch(err => {
+      if (err.name !== 'AbortError') failVideo();
+    }).finally(() => { playPending = false; });
+  }
+  const ready = ultVideo.readyState >= 2 && !ultVideo.seeking && ultVideo.videoWidth > 0;
+  if (ready) {
+    try {
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D, movieTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ultVideo);
+    } catch { failVideo(); return 0; }
+  }
+  const delta = Math.max(0, Math.min(1, (now - movieStamp) / 125));
+  movieStamp = now;
+  movieBlend = ready ? (seekSec === null ? Math.min(1, movieBlend + delta) : 1) : Math.max(0, movieBlend - delta);
+  return movieBlend;
+}
+let seqStart = performance.now();
+let drag = false, lx = 0, ly = 0, userYaw = 0, userPitch = 0, userInteractive = false;
+
+function replay(styleName) {
+  if (styleName && STYLE_INDEX[String(styleName).toLowerCase()] !== undefined) {
+    modeIdx = STYLE_INDEX[String(styleName).toLowerCase()];
+    styleSel.value = STYLE_NAMES[modeIdx];
+  }
+  seekSec = null;
+  ultVideo?.pause();
+  movieBlend = 0;
+  userInteractive = false;
+  userYaw = 0; userPitch = 0;
+  seqStart = performance.now();
+}
+function syncLoopBtn() {
+  btnLoop.classList.toggle('active', autoLoop);
+  btnLoop.textContent = autoLoop ? '循环:开' : '循环:关';
+}
+btnReplay.addEventListener('click', () => replay());
+styleSel.addEventListener('change', () => replay(styleSel.value));
+btnLoop.addEventListener('click', () => { autoLoop = !autoLoop; syncLoopBtn(); if (autoLoop) replay(); });
+syncLoopBtn();
+
+canvas.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  seekSec = null;
+  userInteractive = true;
+  autoLoop = false; syncLoopBtn();
+  drag = true; lx = e.clientX; ly = e.clientY;
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+canvas.addEventListener('pointerup', (e) => { drag = false; try { canvas.releasePointerCapture(e.pointerId); } catch {} });
+canvas.addEventListener('pointercancel', () => { drag = false; });
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  userYaw += (e.clientX - lx) * 0.011;
+  userPitch = Math.max(-0.75, Math.min(0.75, userPitch + (e.clientY - ly) * 0.008));
+  lx = e.clientX; ly = e.clientY;
+});
+
+const vfxLoc = {
+  film: gl.getUniformLocation(vfxProg, 'uUltVideo'),
+  movie: gl.getUniformLocation(vfxProg, 'uMovie'),
+  res: gl.getUniformLocation(vfxProg, 'uRes'),
+  time: gl.getUniformLocation(vfxProg, 'uTime'),
+  act: gl.getUniformLocation(vfxProg, 'uActTime'),
+  mode: gl.getUniformLocation(vfxProg, 'uMode'),
+  ult: gl.getUniformLocation(vfxProg, 'uUlt'),
+  flash: gl.getUniformLocation(vfxProg, 'uFlash'),
+  spot: gl.getUniformLocation(vfxProg, 'uSpot'),
+  layer: gl.getUniformLocation(vfxProg, 'uLayer'),
+};
+const cardLoc = {
+  charge: gl.getUniformLocation(cardProg, 'uCharge'),
+  proj: gl.getUniformLocation(cardProg, 'uProj'),
+  view: gl.getUniformLocation(cardProg, 'uView'),
+  model: gl.getUniformLocation(cardProg, 'uModel'),
+  localCam: gl.getUniformLocation(cardProg, 'uLocalCam'),
+  eye: gl.getUniformLocation(cardProg, 'uEye'),
+  phase: gl.getUniformLocation(cardProg, 'uPhase'),
+  depth: gl.getUniformLocation(cardProg, 'uDepth'),
+  holo: gl.getUniformLocation(cardProg, 'uHolo'),
+  part: gl.getUniformLocation(cardProg, 'uPart'),
+  mode: gl.getUniformLocation(cardProg, 'uMode'),
+  fade: gl.getUniformLocation(cardProg, 'uFade'),
+  rim: gl.getUniformLocation(cardProg, 'uRimBoost'),
+  weapOnly: gl.getUniformLocation(cardProg, 'uUseWeaponOnly'),
+  reflect: gl.getUniformLocation(cardProg, 'uReflect'),
+  cool: gl.getUniformLocation(cardProg, 'uAccentCool'),
+  warm: gl.getUniformLocation(cardProg, 'uAccentWarm'),
+  face: gl.getUniformLocation(cardProg, 'uFaceProtect'),
+};
+
+function drawCardShell(modelMat, camPos, proj, view, fade, rimBoost, drawReflection) {
+  const cx = camPos[0] - modelMat[12], cy = camPos[1] - modelMat[13], cz = camPos[2] - modelMat[14];
+  const lCam = [
+    modelMat[0]*cx + modelMat[1]*cy + modelMat[2]*cz,
+    modelMat[4]*cx + modelMat[5]*cy + modelMat[6]*cz,
+    modelMat[8]*cx + modelMat[9]*cy + modelMat[10]*cz,
+  ];
+  const lLen = Math.hypot(...lCam) || 1;
+  gl.uniformMatrix4fv(cardLoc.proj, false, proj);
+  gl.uniformMatrix4fv(cardLoc.view, false, view);
+  gl.uniformMatrix4fv(cardLoc.model, false, modelMat);
+  gl.uniform3fv(cardLoc.localCam, lCam);
+  gl.uniform2f(cardLoc.eye, lCam[0]/lLen, lCam[1]/lLen);
+  gl.uniform1f(cardLoc.fade, fade);
+  gl.uniform1f(cardLoc.rim, rimBoost);
+  gl.uniform1f(cardLoc.reflect, 0.0);
+
+  gl.enable(gl.CULL_FACE);
+  gl.uniform1f(cardLoc.part, 0.0); gl.bindVertexArray(frontMesh.vao); gl.drawElements(gl.TRIANGLES, frontMesh.count, gl.UNSIGNED_SHORT, 0);
+  gl.uniform1f(cardLoc.part, 1.0); gl.bindVertexArray(backMesh.vao); gl.drawElements(gl.TRIANGLES, backMesh.count, gl.UNSIGNED_SHORT, 0);
+  gl.uniform1f(cardLoc.part, 2.0); gl.bindVertexArray(edgeMesh.vao); gl.drawElements(gl.TRIANGLES, edgeMesh.count, gl.UNSIGNED_SHORT, 0);
+  gl.disable(gl.CULL_FACE);
+
+  if (drawReflection) {
+    const refl = new Float32Array(modelMat);
+    refl[4] = -refl[4]; refl[5] = -refl[5]; refl[6] = -refl[6];
+    refl[13] = -1.64 - modelMat[13];
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.uniformMatrix4fv(cardLoc.model, false, refl);
+    gl.uniform1f(cardLoc.reflect, 1.0);
+    gl.uniform1f(cardLoc.part, 0.0); gl.bindVertexArray(frontMesh.vao); gl.drawElements(gl.TRIANGLES, frontMesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.uniform1f(cardLoc.part, 1.0); gl.bindVertexArray(backMesh.vao); gl.drawElements(gl.TRIANGLES, backMesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.depthMask(true);
+  }
+}
+
+let lastDraw = 0;
+let lastPill = '';
+function setPill(text, borderCol) {
+  if (text === lastPill) return;
+  lastPill = text;
+  stagePill.textContent = text;
+  stagePill.style.borderColor = borderCol;
+}
+
+function drawAt(now) {
+  const rawSec = seekSec ?? Math.max(0, (now - seqStart) * .001);
+  let t = userInteractive ? 6.4 : (autoLoop ? (rawSec % CYCLE_SEC) : Math.min(rawSec, CYCLE_SEC));
+  const phase = rawSec * 1.8;
+  const movie = syncMovie(t, now);
+  const videoOpacity = movie * smooth(1.35, 1.65, t) * (1 - smooth(5.50, 6.04, t));
+
+  let cardFade = 1.0, cardYaw = 0.0, cardPitch = 0.0, cardY = 0.0, cardZ = 0.0, cardScale = 1.0;
+  let soloFade = 0.0, soloYaw = 0.0, soloPitch = 0.0, soloRoll = 0.0, soloX = 0.0, soloY = 0.0, soloZ = 0.0, soloScale = 1.0;
+  let ultProg = 0.0, flashAmt = 0.0, spotAmt = 1.0, rimBoost = 0.0, shakeX = 0.0, shakeY = 0.0;
+
+  const ultLabel = modeIdx === 0 ? '② 主体独立放大招 · 破开虚空裂隙！' : (modeIdx === 1 ? '② 主体独立放大招 · 圣翼降临羽落！' : '② 主体独立放大招 · 棱镜星爆！');
+  const pillCol = modeIdx === 0 ? 'rgba(216,180,254,.65)' : (modeIdx === 1 ? 'rgba(125,211,252,.65)' : 'rgba(134,239,172,.65)');
+
+  if (t < 1.5) {
+    const drop = easeOutBack(smooth(0.0, 0.72, t));
+    const flip = smooth(0.70, 1.35, t);
+    cardY = (1.0 - drop) * 1.95;
+    cardYaw = Math.PI * (1.0 - flip);
+    cardPitch = 0.08 * Math.sin(flip * Math.PI);
+    spotAmt = smooth(0.05, 0.55, t);
+
+    rimBoost = smooth(1.25, 1.68, t);
+    setPill('① 卡牌降临 · 翻转蓄力', pillCol);
+  } else if (t < 5.5) {
+    ultProg = (t - 1.5) / 4;
+    cardFade = 1 - smooth(0, .12, ultProg);
+    cardScale = 1 + .16 * smooth(0, .14, ultProg);
+    spotAmt = 1 - smooth(0, .15, ultProg);
+    soloFade = smooth(0, .10, ultProg);
+    if (modeIdx === 0) {
+      const lift = smooth(0, .25, ultProg);
+      const cut = smooth(.29, .46, ultProg);
+      const recoil = smooth(.46, .66, ultProg);
+      const spin = smooth(.85, 1, ultProg);
+      const reach = lift - cut * 2 + recoil * .52 + spin * .48;
+      const impact = Math.exp(-Math.pow((ultProg - .407) * 33, 2));
+      soloScale = 1 + .12 * lift + .18 * impact - .12 * spin;
+      soloRoll = -.94 * lift + 2.12 * cut - .28 * recoil + (2 * Math.PI - .90) * spin;
+      soloYaw = -.52 * reach + .22 * Math.sin(spin * Math.PI * 2);
+      soloPitch = .24 * reach;
+      soloX = .19 * reach;
+      soloY = .24 * reach;
+      soloZ = .19 * lift + .26 * impact - .19 * spin;
+      shakeX = Math.sin(rawSec * 110) * .047 * impact;
+      shakeY = Math.cos(rawSec * 140) * .034 * impact;
+      flashAmt = impact * .78;
+    } else if (modeIdx === 1) {
+      const rise = smooth(0.0, 0.30, ultProg);
+      soloScale = 1.04 + 0.36 * rise;
+      soloY = 0.04 * rise + 0.035 * Math.sin(ultProg * 6.28);
+      soloZ = 0.34 * rise;
+      soloYaw = 0.22 * Math.sin(ultProg * 4.2);
+      soloPitch = 0.06 * Math.cos(ultProg * 3.5);
+      flashAmt = Math.exp(-Math.pow((ultProg - 0.16) * 10.0, 2.0)) * 0.95;
+    } else {
+      const ch = smooth(0.0, 0.24, ultProg);
+      const recoil = Math.exp(-Math.pow((ultProg - 0.30) * 10.0, 2.0));
+      soloScale = 1.06 + 0.38 * smooth(0.0, 0.25, ultProg);
+      soloX = -0.12 * ch - 0.16 * recoil + 0.08 * smooth(0.45, 0.95, ultProg);
+      soloRoll = 0.18 * recoil;
+      soloYaw = -0.25 + 0.20 * Math.sin(ultProg * 5.0);
+      soloZ = 0.36 * smooth(0.0, 0.22, ultProg);
+      const beamShake = smooth(0.26, 0.34, ultProg) * (1.0 - smooth(0.76, 0.92, ultProg));
+      shakeX = Math.sin(now * 0.15) * 0.028 * beamShake;
+      shakeY = Math.cos(now * 0.18) * 0.024 * beamShake;
+      flashAmt = recoil * 1.2;
+    }
+    rimBoost = 0.65 + 0.65 * Math.sin(ultProg * 3.14159);
+    setPill(movie > .5 ? '② AI 实景大招 · 主体动作施法中！' : ultLabel, pillCol);
+  } else if (t < 6.4) {
+    const f = (t - 5.5) / .9;
+    const dock = smooth(0.0, 0.56, f);
+    const lock = smooth(0.52, 0.60, f);
+    const bounce = easeOutBack(smooth(0.52, 0.98, f));
+    ultProg = modeIdx === 1 ? (1.0 - smooth(0.0, 0.45, f)) * 0.25 : 0;
+    cardFade = smooth(0.08, 0.50, f);
+    cardScale = 0.84 + 0.16 * bounce;
+    cardYaw = (1.0 - smooth(0.08, 0.56, f)) * -0.85;
+    cardZ = (1.0 - smooth(0.08, 0.56, f)) * -0.65;
+    soloFade = 1.0 - lock;
+    soloScale = (1.36 * (1.0 - dock)) + 1.0 * dock;
+    soloZ = 0.34 * (1.0 - dock);
+    soloYaw = 0.25 * (1.0 - dock);
+    if (modeIdx === 0) {
+      soloScale = 1; soloYaw = 0; soloZ = 0;
+    } else if (modeIdx === 2) {
+      soloX = -.04 * (1 - dock);
+      soloYaw = -.44 * (1 - dock);
+      soloScale = 1 + .44 * (1 - dock);
+    }
+    spotAmt = smooth(0.25, 0.72, f);
+    const burst = Math.exp(-Math.pow((f - 0.56) * 14.0, 2.0));
+    flashAmt = burst * 1.45;
+    rimBoost = burst * 1.35;
+    setPill('③ 闪白爆点 · 融合锁定入框！', 'rgba(253, 224, 71, 0.85)');
+  } else {
+    cardFade = 1.0;
+    spotAmt = 1.0;
+    if (userInteractive) {
+      cardYaw = userYaw;
+      cardPitch = userPitch;
+    } else {
+      const idleT = t - 6.4;
+      cardYaw = 0.36 * Math.sin(idleT * 2.1);
+      cardPitch = 0.08 * Math.cos(idleT * 2.6);
+      cardY = 0.022 * Math.sin(idleT * 2.8);
+    }
+    setPill('④ 融合完成 · 3D 全息待机（可拖拽旋转）', 'rgba(251, 191, 36, 0.55)');
+  }
+
+  if (t >= 1.5 && t < 5.5) {
+    flashAmt *= 1 - movie;
+    soloFade *= 1 - movie;
+    shakeX *= 1 - movie;
+    shakeY *= 1 - movie;
+    if (movie === 1) ultProg = 0;
+  } else if (t >= 5.5) {
+    soloFade *= 1 - movie;
+  }
+  flashAmt += .85 * smooth(1.35, 1.5, t) * (1 - smooth(1.5, 1.65, t));
+  gl.viewport(0, 0, W, H);
+  gl.clearColor(0.012, 0.014, 0.024, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.useProgram(vfxProg);
+  gl.uniform2f(vfxLoc.res, W, H);
+  gl.uniform1f(vfxLoc.time, rawSec);
+  gl.uniform1f(vfxLoc.act, t);
+  gl.uniform1f(vfxLoc.mode, modeIdx);
+  gl.uniform1f(vfxLoc.ult, ultProg);
+  gl.uniform1f(vfxLoc.flash, 0.0);
+  gl.uniform1f(vfxLoc.spot, spotAmt);
+  gl.uniform1i(vfxLoc.film, 8);
+  gl.uniform1f(vfxLoc.layer, 0.0);
+  gl.bindVertexArray(emptyVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const proj = persp(36 * Math.PI / 180, W / Math.max(1, H), 0.1, 30);
+  const camPos = [shakeX, 0.04 + shakeY, EMBED ? 2.95 : 3.25];
+  const view = lookAt(camPos, [0, -0.02, 0], [0, 1, 0]);
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.useProgram(cardProg);
+  gl.uniform1f(cardLoc.phase, phase);
+  gl.uniform1f(cardLoc.charge, modeIdx === 1 ? 0 : smooth(.02, .24, ultProg) * (1 - smooth(.25, .42, ultProg)));
+  gl.uniform1f(cardLoc.depth, CARD_CONFIG.depthScale || 1.15);
+  gl.uniform1f(cardLoc.holo, CARD_CONFIG.foilIntensity || 1.38);
+  gl.uniform1f(cardLoc.mode, modeIdx);
+  gl.uniform1f(cardLoc.weapOnly, useWeaponOnly);
+  gl.uniform3fv(cardLoc.cool, CARD_CONFIG.accentCool || [0.42, 0.78, 1.0]);
+  gl.uniform3fv(cardLoc.warm, CARD_CONFIG.accentWarm || [1.0, 0.80, 0.36]);
+  gl.uniform3fv(cardLoc.face, CARD_CONFIG.faceProtect || [0.5, 0.25, 0.0]);
+
+  const binds = [
+    ['uPrint', T.print], ['uMask', T.mask], ['uLight', T.light], ['uBg', T.bg],
+    ['uRepair', T.repair], ['uRev', T.rev], ['uFinish', T.finish], ['uPhaseMap', T.phaseMap]
+  ];
+  binds.forEach(([name, tx], idx) => {
+    gl.activeTexture(gl.TEXTURE0 + idx);
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.uniform1i(gl.getUniformLocation(cardProg, name), idx);
+  });
+
+  if (cardFade > 0.02) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    const modelMat = xform(cardPitch, cardYaw, 0, 0, cardY, cardZ, cardScale);
+    drawCardShell(modelMat, camPos, proj, view, cardFade, rimBoost, spotAmt > 0.25);
+  }
+
+  if (soloFade > 0.02) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    const soloMat = xform(soloPitch, soloYaw, soloRoll, soloX, soloY, soloZ, soloScale);
+    gl.uniformMatrix4fv(cardLoc.proj, false, proj);
+    gl.uniformMatrix4fv(cardLoc.view, false, view);
+    gl.uniformMatrix4fv(cardLoc.model, false, soloMat);
+    gl.uniform3fv(cardLoc.localCam, camPos);
+    gl.uniform2f(cardLoc.eye, Math.sin(phase) * 0.4, Math.cos(phase) * 0.2);
+    gl.uniform1f(cardLoc.fade, soloFade);
+    gl.uniform1f(cardLoc.rim, rimBoost);
+    gl.uniform1f(cardLoc.reflect, 0.0);
+    gl.uniform1f(cardLoc.part, 3.0);
+    gl.bindVertexArray(frontMesh.vao);
+    gl.drawElements(gl.TRIANGLES, frontMesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.depthMask(true);
+  }
+
+  if (videoOpacity > 0) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(vfxProg);
+    gl.uniform1f(vfxLoc.layer, 2);
+    gl.uniform1f(vfxLoc.movie, videoOpacity);
+    gl.uniform1f(vfxLoc.ult, Math.max(0, Math.min(1, (t - 1.5) / 4)));
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  if (flashAmt > 0.01 || (ultProg > 0.02 && movie < 1)) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(vfxProg);
+    gl.uniform2f(vfxLoc.res, W, H);
+    gl.uniform1f(vfxLoc.time, rawSec);
+    gl.uniform1f(vfxLoc.act, t);
+    gl.uniform1f(vfxLoc.mode, modeIdx);
+    gl.uniform1f(vfxLoc.ult, movie === 1 ? 0 : ultProg);
+    gl.uniform1f(vfxLoc.flash, flashAmt);
+    gl.uniform1f(vfxLoc.spot, 0.0);
+    gl.uniform1f(vfxLoc.layer, 1.0);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND);
+  }
+}
+
+window.__ready = false;
+window.__replayEntrance = replay;
+window.__seekEntrance = (sec) => {
+  userInteractive = false;
+  autoLoop = false;
+  syncLoopBtn();
+  seekSec = Math.min(CYCLE_SEC, Math.max(0, Number(sec) || 0));
+  drawAt(performance.now());
+};
+
+Promise.all(texPromises).then(() => {
+  window.__ready = true;
+  seqStart = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (document.hidden) return;
+    if (EMBED && !drag && !useVideo && now - lastDraw < 34) return;
+    lastDraw = now;
+    drawAt(now);
+  }
+  requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>

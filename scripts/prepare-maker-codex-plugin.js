@@ -32,6 +32,7 @@ const REQUIRED_SKILLS = [
   'maker-scene-furniture-workflow',
   'maker-sprite-stack-workflow',
   'maker-hd2d-scene-workflow',
+  'maker-3d-foil-card-workflow',
   'lua-ui-to-json',
   'maker-project-check',
   'taptap-maker-local',

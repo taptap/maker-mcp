@@ -36,6 +36,13 @@ export function validateImportedFrameSet(value: unknown): FrameSetInfo {
     )
   )
     throw new Error('动画图集需包含 1～120 帧，帧框必须在图集内；不支持旋转或裁紧帧。');
+  const interactivePreviewPath =
+    typeof info.interactivePreviewPath === 'string' &&
+    /^assets\/FoilCard\/[A-Za-z0-9_-]{1,80}\/web\/(index|entrance|gallery_ui|awakening|flying_cards_fx)\.html(?:\?[A-Za-z0-9_=&%-]{1,120})?$/.test(
+      info.interactivePreviewPath
+    )
+      ? info.interactivePreviewPath
+      : undefined;
   return {
     fps: info.fps,
     frameCount: info.frameCount,
@@ -43,6 +50,8 @@ export function validateImportedFrameSet(value: unknown): FrameSetInfo {
     height: info.height,
     columns: info.columns,
     rows: info.rows,
+    ...(info.autoPlay === true ? { autoPlay: true } : {}),
+    ...(interactivePreviewPath ? { interactivePreviewPath } : {}),
     frames: info.frames.map((f) => ({
       index: f.index,
       time: f.time,

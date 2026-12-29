@@ -57,6 +57,7 @@ const SELF_RUNTIME_DIRECTORIES = [
   'skills/maker-scene-furniture-workflow',
   'skills/maker-sprite-stack-workflow',
   'skills/maker-hd2d-scene-workflow',
+  'skills/maker-3d-foil-card-workflow',
   'skills/lua-ui-to-json',
   'skills/maker-project-check',
   'skills/taptap-maker-local',

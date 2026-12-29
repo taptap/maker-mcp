@@ -1,0 +1,3 @@
+<technique vs="FoilStudioSky" ps="FoilStudioSky">
+  <pass name="base" depthwrite="false" />
+</technique>

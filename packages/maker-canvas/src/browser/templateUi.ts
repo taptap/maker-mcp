@@ -292,6 +292,12 @@ export function createCanvasTemplateUiWithHost(options: {
     dialog.close();
     await persistGroup();
     if (editing) options.error('已添加编辑副本：直接调整卡片和连线，完成后右键分组 → 替换模板。');
+    else if (template.coverPreviews?.length && template.skills?.length)
+      options.error(
+        '已添加到画布：前置素材可在画布内直接生成，最终合成需由 AI 按 Skill（' +
+          template.skills.join(' / ') +
+          '）流程完成。'
+      );
   }
   async function library(
     initialPage = 1,
@@ -351,6 +357,8 @@ export function createCanvasTemplateUiWithHost(options: {
     categories.setAttribute('aria-label', '模板分类');
     let category = initialCategory;
     for (const label of templateCategories) {
+      // TODO(web): Web 端接入卡牌 Skill 工作流后放开「卡牌」分类入口。
+      if (label === '卡牌' && options.platform === 'web') continue;
       const filter = button(label, async () => {
         category = label;
         await refresh(1);
@@ -402,8 +410,14 @@ export function createCanvasTemplateUiWithHost(options: {
       card.className = 'workflow-template-row';
       card.dataset.templateId = summary.id;
       if (summary.hasChapterPreview) card.classList.add('template-chapter-card');
-      const previews = summary.builtin ? templatePresentation(summary.id).previews : undefined;
-      if (previews?.length === 5) card.classList.add('template-result-previews');
+      const previews = summary.coverPreviews?.length
+        ? summary.coverPreviews
+        : summary.builtin
+          ? templatePresentation(summary.id).previews
+          : undefined;
+      const isShowcase = Boolean(summary.coverPreviews?.length);
+      if (isShowcase) card.classList.add('template-showcase-card');
+      if (summary.builtin && previews?.length === 5) card.classList.add('template-result-previews');
       const media = document.createElement('div');
       media.className = 'template-previews';
       for (const [slot, preview] of (previews || [{ label: '示例结果' }]).entries()) {
@@ -457,15 +471,23 @@ export function createCanvasTemplateUiWithHost(options: {
             : '仅 CLI 执行 · 按需创建卡片';
       const metadata = document.createElement('div');
       metadata.className = 'template-card-metadata';
-      metadata.append(count);
-      const scope = document.createElement('small');
-      scope.textContent =
-        summary.platforms?.length === 1
-          ? summary.platforms[0] === 'web'
-            ? '仅 Web'
-            : '仅本地'
-          : '本地 / Web';
-      metadata.append(scope);
+      if (!isShowcase) {
+        metadata.append(count);
+        const scope = document.createElement('small');
+        scope.textContent =
+          summary.platforms?.length === 1
+            ? summary.platforms[0] === 'web'
+              ? '仅 Web'
+              : '仅本地'
+            : '本地 / Web';
+        metadata.append(scope);
+      } else if (summary.skills?.length) {
+        const notice = document.createElement('span');
+        notice.className = 'template-skill-notice';
+        notice.textContent = '需 AI 按 Skill 流程完成';
+        notice.title = '该流程需由 AI 按绑定的 Skill 流程完成最终合成';
+        metadata.append(notice);
+      }
       for (const name of summary.skills || []) {
         const link = document.createElement('a');
         link.textContent = 'Skill · ' + name;
@@ -524,7 +546,8 @@ export function createCanvasTemplateUiWithHost(options: {
         });
         heading.append(more);
       }
-      content.append(media, description);
+      if (isShowcase) content.append(media);
+      else content.append(media, description);
       card.append(heading, content, actions);
       return card;
     }
@@ -533,6 +556,12 @@ export function createCanvasTemplateUiWithHost(options: {
       heading.textContent = title;
       const grid = document.createElement('div');
       grid.className = 'template-grid';
+      // TODO(web): Web 端支持 coverPreviews 多槽展示模板时沿用此紧凑网格布局。
+      if (
+        category === '卡牌' ||
+        (summaries.length > 0 && summaries.every((item) => Boolean(item.coverPreviews?.length)))
+      )
+        grid.classList.add('template-grid-showcase');
       for (const summary of summaries) grid.append(row(summary));
       body.append(heading, grid);
     }

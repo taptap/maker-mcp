@@ -1,0 +1,370 @@
+// Generalized UrhoX BLGL multi-layer holographic shadow-box foil card shader.
+// Adapted from csdjk/GameDev-AI (MIT) for TapTap Maker 3D Foil Card workflow.
+// Generated shader: {{SHADER_NAME}}
+#include "varying_scenepass.def.sc"
+#include "urho3d_compatibility.sh"
+#ifdef COMPILEVS
+    $input a_position _NORMAL _TEXCOORD0 _COLOR0 _TEXCOORD1 _ATANGENT _SKINNED _INSTANCED
+    $output vTexCoord, vWorldPos
+#endif
+#ifdef COMPILEPS
+    $input vTexCoord, vWorldPos
+#endif
+#include "Common/common.sh"
+#include "uniforms.sh"
+#include "samplers.sh"
+#include "transform.sh"
+
+void VS()
+{
+    hmat4 modelMatrix = iModelMatrix;
+    hvec3 worldPos = GetWorldPos(modelMatrix);
+    gl_Position = GetClipPos(worldPos);
+    vTexCoord = vec2(iTexCoord.x, 1.0 - iTexCoord.y);
+    vWorldPos = vec4(worldPos, 1.0);
+}
+
+#ifdef COMPILEPS
+uniform vec4 u_FoilControl;
+uniform vec4 u_FoilEye;
+#define seconds cMatDiffColor.w
+#define depth u_FoilControl.x
+#define foil u_FoilControl.y
+#define sparkle u_FoilControl.z
+#define outline u_FoilControl.w
+#define bloom u_FoilEye.z
+// Per-plate TU_DIFFUSE (slot 0) avoids UrhoX slot-6 ENVCUBE cubemap collision:
+// sky -> background.png, figure -> repair.png, blade/frame/chips -> print.png.
+#define art sDiffMap
+#define masks sNormalMap
+#define lightMask sSpecMap
+#define phaseMap sEmissiveMap
+
+vec2 imageUV(vec2 xy) { return vec2(xy.x, 1.0 - xy.y); }
+
+const float distanceToPrint = 6.5;
+const vec3 weights = vec3(.25, .62, .13);
+const vec2 aspect = vec2(1., 1.5);
+
+vec3 intersectPrint(vec2 uv, vec3 cam) {
+    vec2 aperture = (uv - .5) * vec2(2., 3.);
+    vec2 ray = (cam.xy - aperture) / cam.z;
+    float z = 0.;
+    #ifdef BACKGROUND_PLATE
+        vec2 border = smoothstep(vec2(.18, .48), vec2(1., 1.5), -sign(ray) * aperture);
+        border *= smoothstep(vec2(.45, .45), vec2(1.05, 1.05), abs(cam.xy / cam.z));
+        z = -.196 * depth * (1. - max(border.x, border.y));
+    #elif defined(BLADE_PLATE)
+        float slope = depth * (.182 - .076) / 1.6;
+        z = (.076 * depth + slope * (aperture.x + .6)) / (1. - slope * ray.x);
+    #elif defined(FIGURE_PLATE) || defined(CHIPS_PLATE)
+        float lo = 0.;
+        float hi = .238 * depth;
+        for (int iter = 0; iter < 9; iter++) {
+            z = .5 * (lo + hi);
+            vec2 die = (aperture + ray * z) / (1. - z / distanceToPrint);
+            #ifdef FIGURE_PLATE
+                float h = .076 * depth * smoothstep(0., .30, min(1. - abs(die.x), 1.5 - abs(die.y)));
+            #else
+                float h = .028 * depth;
+            #endif
+            if (z < h) lo = z; else hi = z;
+        }
+    #endif
+    return vec3(aperture + z * ray, z);
+}
+
+vec3 random3(vec2 id) {
+    vec3 p = fract(id.xyx * vec3(.1031, .11369, .13787));
+    p += dot(p, p.yzx + 19.19);
+    return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+vec3 spectrum(float x) {
+    return .53 + .47 * cos(6.283185 * (x + vec3(0., .67, .34)));
+}
+
+float spot(float d) {
+    return exp2(-d * d);
+}
+
+vec3 facet(vec2 p) {
+    vec2 q = vec2(.84 * p.x + .54 * p.y, -.54 * p.x + .84 * p.y) * vec2(38., 76.);
+    vec2 f = fract(q);
+    vec3 chosen = vec3(0., 0., 0.);
+    float nearest = 3.;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 offset = vec2(i, j);
+            vec3 seed = random3(floor(q) + offset);
+            vec2 delta = offset + .08 + .84 * seed.xy - f;
+            float d = dot(delta, delta);
+            if (d < nearest) {
+                chosen = seed;
+                nearest = d;
+            }
+        }
+    }
+    return chosen - .5;
+}
+
+float glitter(vec2 p, vec2 eye) {
+    vec2 grid = vec2(.93969 * p.x + .34202 * p.y, -.34202 * p.x + .93969 * p.y) * 53.;
+    vec3 flake = random3(floor(grid));
+    vec2 d = abs(fract(grid) - .5 - (flake.xy - .5) * .57);
+    float width = max(.056, .61 * fwidth(grid.x));
+    float core = spot(length(d) / width);
+    float ray = spot(min(d.x, d.y) / (.62 * width)) * spot(max(d.x, d.y) * 4.);
+    float angle = fract(16. * flake.x + flake.y);
+    float glint = spot((angle - .5 + dot(eye, vec2(.55, -.61))) * 8.);
+    float coverage = (.02 + .75 * sparkle) * (seconds >= 0. ? .48 : 1.);
+    float visible = smoothstep(1. - coverage, 1., flake.z);
+    return sparkle * visible * glint * (5.4 * core + 2.1 * ray * smoothstep(.82, 1., flake.z));
+}
+
+float star(vec2 p, vec2 eye) {
+    vec2 grid = p * 17.;
+    vec3 seed = random3(floor(grid) + vec2(17., 32.));
+    vec2 d = abs(fract(grid) - .5 - (seed.xy - .5) * .41);
+    float px = max(fwidth(grid.x), fwidth(grid.y));
+    float radius = max(.047, px * .74);
+    float a = fract(seed.x * 11. + seed.y * 7.) - .5;
+    float glint = spot((a + dot(eye, vec2(.44, -.49))) * 9.);
+    float shimmer = seconds >= 0.
+        ? pow(.5 + .5 * sin(2.6 * seconds + 6.283185 * seed.x), 3.)
+        : 1.;
+    float crossRay = spot(min(d.x, d.y) / (.52 * radius)) * spot(max(d.x, d.y) * 2.7);
+    float core = spot(length(d) / radius);
+    float visible = smoothstep(.78, 1., seed.z);
+    return sparkle * visible * glint * shimmer * (2.6 * core + 1.8 * crossRay);
+}
+
+float gilding(vec2 tex, vec2 source, vec2 eye, float stroke) {
+    if (stroke < .002 || outline == 0. || foil == 0.) return 0.;
+    vec2 p = (tex - .5) * aspect;
+    float u = dot(p, vec2(.89, -.54)) + dot(eye, vec2(1.42, .96));
+    float v = dot(p, vec2(.43, .86)) + dot(eye, vec2(-.86, 1.36));
+    float sweep = spot(2.6 * sin(4.7 * u)) + .79 * spot(3.2 * sin(5.2 * (v - .14)));
+    float exposure = .10 + 1.48 * sweep;
+    #ifdef FIGURE_PLATE
+        float crown = smoothstep(.79, .89, tex.y);
+        exposure += crown * (1.42 * spot((u - .08) * 8.) + .18);
+    #elif defined(BLADE_PLATE)
+        exposure = .23 + 1.7 * spot((tex.x - .6 + dot(eye, vec2(.94, .72))) * 5.);
+    #elif defined(CHIPS_PLATE)
+        exposure *= .86;
+    #endif
+    exposure *= smoothstep(.007, .14, length(eye));
+    if (seconds >= 0.) {
+        vec4 arc = texture2DLod(phaseMap, imageUV(source), 0.);
+        float phase = arc.r - .215 * seconds - .09;
+        float weight = arc.a;
+        #ifdef BLADE_PLATE
+            phase = arc.g - .287 * seconds - .43;
+            weight = .96;
+        #elif defined(CHIPS_PLATE)
+            phase = arc.b - .32 * seconds;
+            weight = .50;
+        #endif
+        float d = fract(phase + .5) - .5;
+        float pulse = 2.7 * spot(76. * d) + 1.18 * spot(22. * (d + .014))
+                    + .54 * spot(10. * (d + .086));
+        exposure = .075 + .68 * exposure / (1. + .78 * exposure) + weight * pulse;
+    }
+    #ifdef FIGURE_PLATE
+        exposure *= smoothstep(.18, .34, tex.y) * smoothstep(.024, .095, min(tex.x, 1. - tex.x));
+    #endif
+    return stroke * exposure * outline * min(1.25, foil);
+}
+
+vec3 finish(vec3 ink, vec2 tex, vec2 eye, float enamel, float silver, out vec3 glow) {
+    glow = vec3(0., 0., 0.);
+    float tilt = smoothstep(.008, .17, length(eye));
+    if ((tilt == 0. && seconds < 0.) || foil == 0.) return ink;
+
+    vec2 p = (tex - .5) * aspect;
+    float u = dot(p, vec2(.87, -.49)) + dot(eye, vec2(1.28, .91));
+    float v = dot(p, vec2(.49, .87)) + dot(eye, vec2(-.78, 1.23));
+    float beam = spot((u - .09) * 4.2) + .73 * spot((u + .68) * 6.7) + .64 * spot((u - .81) * 6.4);
+    float phase = 1.33 * u + .41 * v + .13;
+    float light = .1 + .48 * beam;
+    float glint = .0;
+    float flecks = glitter(p, eye);
+    float stars = star(p, eye);
+
+    #if defined(BACKGROUND_PLATE) || defined(CHIPS_PLATE)
+        vec3 cut = facet(p);
+        float flash = spot((v + .82 * cut.x) * 7.) + spot((u - .16 + .56 * cut.y) * 9.);
+        float r = length((tex - vec2(.50, .72)) * aspect);
+        float etch = 111. * r;
+        float ruling = .5 + .5 * cos(6.283185 * etch) * (1. - smoothstep(.28, .55, fwidth(etch)));
+        phase += .31 * cut.z + .36 * r;
+        light = .014 + (.28 + .24 * ruling + .32 * cut.z) * beam + .59 * flash;
+        glint = .15 * flash * beam + .105 * ruling * beam;
+        #ifdef CHIPS_PLATE
+            glint += .26 * beam + .78 * spot((v - .38 * cut.z) * 5.);
+            light += .16;
+        #endif
+    #elif defined(BLADE_PLATE)
+        float foil_line = (tex.x - .55) * .85 - (tex.y - .25) * .52 + dot(eye, vec2(.76, .58));
+        float edge = tex.y + .60 * tex.x;
+        phase = foil_line * 1.65 + edge * 2.8 + .35;
+        light = .05 + .62 * spot(foil_line * 5.8) + .28 * spot((foil_line - .32) * 10.);
+        glint = 1.05 * spot(foil_line * 32.) + .24 * spot(foil_line * 8.);
+        glint += .35 * spot((edge - .62) * 48.) * beam;
+    #elif defined(FRAME_PLATE)
+        float value = dot(ink, weights);
+        float bevel = clamp(dFdx(value) + dFdy(value), -.65, .65);
+        phase = 1.16 * u - .58 * v + .2 * bevel;
+        light = .23 + .59 * beam + .31 * bevel;
+        glint = .92 * spot((u - .12) * 17.) + .51 * max(0., bevel) + .23 * beam;
+        silver *= .14 + .86 * beam;
+    #else
+        light *= .68 + .47 * silver;
+        glint = .29 * silver * spot((u - .1) * 10.);
+        flecks *= .3;
+        stars *= .18;
+    #endif
+
+    float warmth = .5 + .5 * sin(7.2 * v + 3. * u);
+    #if defined(BLADE_PLATE) || defined(CHIPS_PLATE)
+        vec3 gold = mix({{BLADE_FOIL_COOL}}, {{BLADE_FOIL_WARM}}, warmth);
+    #else
+        vec3 gold = mix({{FRAME_FOIL_COOL}}, {{FRAME_FOIL_WARM}}, warmth);
+    #endif
+    vec3 band = mix(spectrum(phase), gold, .04 + .12 * beam);
+    float amount = foil * tilt * enamel;
+    float tint = min(.62, amount * (.084 + .21 * silver + .26 * beam));
+    vec3 base = ink * (1. - tint * (1. - band));
+    float shine = 1. - exp2(-1.94 * amount * glint);
+    float starlight = amount * stars;
+    #ifndef FIGURE_PLATE
+        if (seconds >= 0.) starlight = foil * max(.86, tilt) * enamel * stars;
+    #endif
+    float twinkle = 1. - exp2(-(amount * 2.7 * flecks + 8. * starlight));
+    vec3 metal = mix(gold, vec3(1., .87, .43), shine * .62);
+    vec3 film = base + (1. - base) * (1. - exp2(-1.68 * amount * band * light));
+    vec3 reflected = mix(film, metal, .46 * shine);
+    reflected += (1. - reflected) * metal * shine;
+    reflected = mix(reflected, vec3(1., .89, .45), twinkle);
+    glow = gold * (.36 * shine * shine + .043 * amount * light * beam)
+         + vec3(1., .59, .095) * min(1., amount * 2.6 * flecks + 5.4 * starlight);
+    return reflected;
+}
+
+float shadow(vec2 eye, vec3 foil_point) {
+    if (depth == 0.) return 1.;
+    float oblique = mix(.55, 1., smoothstep(.008, .19, length(eye))) * depth;
+    vec2 light = vec2(-.24, .34);
+    float occlusion = 0.;
+    #ifdef BACKGROUND_PLATE
+        float z = .076 * depth;
+        vec2 uv = .5 + (foil_point.xy + light * (z - foil_point.z))
+                       / (2. * aspect * (1. - z / distanceToPrint));
+        vec4 upper = texture2DLod(masks, imageUV(uv), 4.0);
+        occlusion = {{SHADOW_BG_STRENGTH}} * max(upper.r, upper.g);
+    #elif defined(FIGURE_PLATE)
+        float z = depth * mix(.076, .182, (foil_point.x + .6) / 1.6);
+        vec2 uv = .5 + (foil_point.xy + light * (z - foil_point.z))
+                       / (2. * aspect * (1. - z / distanceToPrint));
+        occlusion = {{SHADOW_FIG_STRENGTH}} * texture2DLod(masks, imageUV(uv), 3.0).g;
+    #endif
+    return 1. - oblique * occlusion;
+}
+#endif
+
+void PS()
+{
+    vec3 foil_point = intersectPrint(vTexCoord, cMatDiffColor.xyz);
+    vec2 eye = u_FoilEye.xy;
+    vec2 tex = .5 + foil_point.xy / (2. * aspect * (1. - foil_point.z / distanceToPrint));
+    vec2 source = tex;
+    vec4 m = texture2D(masks, imageUV(source));
+    vec4 lines = texture2D(lightMask, imageUV(source));
+    float alpha = 1.;
+    float rim = 0.;
+    float silver = 0.;
+    float enamel = 1.;
+    vec3 ink = texture2D(art, imageUV(source)).rgb;
+    float value = dot(ink, weights);
+
+    #ifdef BACKGROUND_PLATE
+        vec2 margin = min(tex, 1. - tex);
+        float edge = min(margin.x, margin.y);
+        ink = texture2D(art, imageUV(tex)).rgb * smoothstep(-.037, .002, edge);
+        float energy = lines.r;
+        float crimson = smoothstep(.16, .66, ink.r - max(ink.g, ink.b));
+        enamel = mix(.48 + .46 * dot(ink, weights), .06, max(energy, .85 * crimson));
+        ink += (1. - ink) * vec3(.14, .045, .008) * energy * smoothstep(.02, .36, length(eye)) * foil;
+    #endif
+
+    #ifdef FIGURE_PLATE
+        if (max(m.r, lines.g) < .002) discard;
+        rim = gilding(tex, source, eye, lines.g) * 0.72;
+        alpha = max(m.r, min(1., rim));
+        if (alpha < .002) discard;
+        value = dot(ink, weights);
+        float warmTone = max(ink.r - ink.b, 0.);
+        float relief = smoothstep(.06, .46, fwidth(value));
+        float ivory = smoothstep(.56, .93, value);
+        float faceMask = spot(length((tex - vec2({{FACE_UV_X}}, {{FACE_UV_Y}})) * vec2(6.8, 9.2)));
+        float coolGem = max(ink.b - ink.r, 0.);
+        enamel = (.02 + .15 * warmTone + .16 * coolGem + .12 * relief + .05 * ivory)
+               * (1. - {{FACE_PROTECT_STRENGTH}} * faceMask);
+        silver = relief;
+    #endif
+
+    #ifdef BLADE_PLATE
+        if (max(m.g, lines.b) < .002) discard;
+        rim = gilding(tex, source, eye, lines.b) * 0.34;
+        alpha = max(m.g, min(1., rim));
+        if (alpha < .002) discard;
+        enamel = .24 + .52 * smoothstep(.12, .68, dot(ink, weights));
+        silver = .88;
+    #endif
+
+    #ifdef FRAME_PLATE
+        alpha = m.a;
+        if (alpha < .002) discard;
+        rim = gilding(tex, source, eye, lines.a) * 0.58 * alpha;
+        value = dot(ink, weights);
+        silver = 1.;
+        enamel = .05 + .95 * smoothstep(.08, .66, value);
+    #endif
+
+    #ifdef CHIPS_PLATE
+        if (m.b < .004) discard;
+        alpha = m.b;
+        silver = 1.0;
+        enamel = .78 + .48 * value;
+    #endif
+
+    vec3 glow;
+    float sh = shadow(eye, foil_point);
+    vec3 color = finish(ink, tex, eye, enamel, silver, glow) * sh;
+    glow *= mix(1., sh, .75);
+
+    #if defined(BLADE_PLATE) || defined(CHIPS_PLATE)
+        vec3 gilt = mix({{GILT_BLADE_COOL}}, {{GILT_BLADE_WARM}}, smoothstep(.24, 1.65, rim));
+        float crest = seconds >= 0. ? smoothstep(1.5, 4.8, rim) : 0.;
+        color = mix(color, gilt, min(.85, rim));
+        glow += ({{GILT_BLADE_GLOW}} + vec3(0., .16 * crest, 0.)) * min(.85, rim);
+    #else
+        vec3 gilt = mix({{FRAME_FOIL_COOL}}, vec3(1., .95, .72), smoothstep(.24, 1.65, rim));
+        float crest = seconds >= 0. ? smoothstep(1.5, 4.8, rim) : 0.;
+        gilt += vec3(0., .04, .14) * crest;
+        color = mix(color, gilt, min(1., rim));
+        glow += vec3(1., .64 + .26 * crest, .18 + .16 * crest) * min(1., rim);
+    #endif
+
+    #ifdef BACKGROUND_PLATE
+        vec3 ambientAccent = mix(vec3(.07, .16, .28), vec3(.24, .18, .06), smoothstep(.45, .88, ink.r));
+        glow += ambientAccent * energy * smoothstep(.01, .17, length(eye)) * foil * mix(1., sh, .75);
+    #endif
+
+    vec3 halo = 1. - exp2(-glow * bloom * .20);
+    vec3 proof = clamp(color + (1. - color) * halo, 0., 1.);
+    vec3 linearInk = proof * (.068 + .30 * proof) / (1.15 - proof);
+    vec3 hdrColor = linearInk * .86 + glow * (bloom * .24);
+    gl_FragColor = vec4(hdrColor, alpha);
+}

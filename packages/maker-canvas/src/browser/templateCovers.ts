@@ -82,7 +82,7 @@ export function createTemplateCovers(store: CanvasTemplateStore) {
     pump();
   });
   async function load(
-    summary: Pick<CanvasTemplateSummary, 'id' | 'revision'>,
+    summary: Pick<CanvasTemplateSummary, 'id' | 'revision' | 'coverPreviews'>,
     slot = 0
   ): Promise<{ blob: Blob; animation?: CanvasTemplateCoverAnimation }> {
     const result = await store.getCover(summary.id, summary.revision, abort.signal, slot);
@@ -94,16 +94,15 @@ export function createTemplateCovers(store: CanvasTemplateStore) {
       const scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement('canvas');
       if (animation) {
-        // Keep opt-in pixel-art animation covers at full native resolution so
-        // template library cards stay razor-sharp without affecting smooth covers.
+        // Keep dedicated HD coverPreviews at native resolution up to 4096px sheets while
+        // preserving existing pixel-art and 128px cached thumbnails for all other templates.
         const maxFrame = Math.max(
           ...animation.frames.map((frame) => Math.max(frame.width, frame.height))
         );
+        const isDedicatedShowcase = Boolean(summary.coverPreviews?.length);
         if (
-          animation.pixelated &&
-          maxFrame <= 360 &&
-          bitmap.width <= 2048 &&
-          bitmap.height <= 2048
+          (isDedicatedShowcase && bitmap.width <= 4096 && bitmap.height <= 4096) ||
+          (animation.pixelated && maxFrame <= 360 && bitmap.width <= 2048 && bitmap.height <= 2048)
         ) {
           return { blob: result.blob, animation };
         }
@@ -218,16 +217,25 @@ export function createTemplateCovers(store: CanvasTemplateStore) {
             const canvas = document.createElement('canvas');
             canvas.width = Math.round(Math.max(...animation.frames.map((frame) => frame.width)));
             canvas.height = Math.round(Math.max(...animation.frames.map((frame) => frame.height)));
-            const isPixelArt = animation.pixelated === true;
+            const isPixelArt =
+              animation.pixelated === true && Math.max(canvas.width, canvas.height) <= 160;
             if (isPixelArt) canvas.classList.add('cover-pixelated');
+            else {
+              container.classList.add('cover-hd');
+              canvas.classList.add('cover-hd-canvas');
+            }
             canvas.tabIndex = 0;
             canvas.setAttribute('role', 'img');
             canvas.setAttribute('aria-label', summary.name + '动画结果预览，悬停或聚焦播放');
             const context = canvas.getContext('2d')!;
             if (isPixelArt) context.imageSmoothingEnabled = false;
+            else {
+              context.imageSmoothingEnabled = true;
+              context.imageSmoothingQuality = 'high';
+            }
             let current = -1;
             let poster = showLastFrame ? animation.frames.length - 1 : 0;
-            if (!summary.builtin) {
+            if (!summary.builtin && !summary.coverPreviews?.length) {
               // Nobody curated a resting frame for a user template, and effects often start on
               // an empty one: rest on the frame showing the most, counting bright pixels higher.
               const probe = document.createElement('canvas');

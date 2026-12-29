@@ -1,0 +1,3 @@
+<technique vs="FoilAuraV5" ps="FoilAuraV5">
+  <pass name="alpha" depthwrite="false" blend="alpha" />
+</technique>

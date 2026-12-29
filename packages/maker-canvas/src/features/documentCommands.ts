@@ -40,7 +40,8 @@ export type CanvasDocumentCommandAction =
   | 'disconnect'
   | 'import'
   | 'fill-slot'
-  | 'replace-image';
+  | 'replace-image'
+  | 'set-background';
 
 /** Input accepted by CanvasDocumentCommandDeps.prepareMedia (already shape-checked). */
 export interface CanvasDocumentMediaInput {
@@ -217,6 +218,7 @@ export function canvasCommandInputFields(): Record<string, string[]> {
     redo: [],
     'fill-slot': ['id', 'assetPath', 'prompt'],
     'replace-image': ['id', 'assetPath', 'prompt'],
+    'set-background': ['assetPath', 'opacity', 'blur', 'clear'],
   };
 }
 
@@ -234,6 +236,7 @@ export function canvasDocumentCommandActions(): CanvasDocumentCommandAction[] {
     'import',
     'fill-slot',
     'replace-image',
+    'set-background',
   ];
 }
 
@@ -1144,6 +1147,51 @@ export async function executeDocumentCommand(
     invalidateCanvasDependents(current, target.id);
     select([target.id]);
     changed();
+  } else if (command.action === 'set-background') {
+    const clear = input.clear === true;
+    if (clear) {
+      if (current.settings) {
+        delete current.settings.background;
+        if (!Object.keys(current.settings).length) delete current.settings;
+      }
+      log = '清除画布自定义背景';
+    } else {
+      const path = input.assetPath;
+      if (
+        typeof path !== 'string' ||
+        !path ||
+        path.length > 500 ||
+        /[\\\0]/.test(path) ||
+        !/\.(png|jpe?g|webp)$/i.test(path)
+      )
+        throw invalid('assetPath 必须是当前项目内的 PNG/JPEG/WebP 图片路径，或传 clear: true。');
+      const opacity =
+        input.opacity === undefined
+          ? 0.62
+          : typeof input.opacity === 'number' &&
+              Number.isFinite(input.opacity) &&
+              input.opacity >= 0.05 &&
+              input.opacity <= 1
+            ? input.opacity
+            : null;
+      if (opacity === null) throw invalid('opacity 必须是 0.05～1 之间的数值。');
+      const blur =
+        input.blur === undefined
+          ? 0
+          : typeof input.blur === 'number' &&
+              Number.isFinite(input.blur) &&
+              input.blur >= 0 &&
+              input.blur <= 24
+            ? input.blur
+            : null;
+      if (blur === null) throw invalid('blur 必须是 0～24 之间的像素值。');
+      current.settings = {
+        ...(current.settings || {}),
+        background: { assetPath: path, opacity, ...(blur > 0 ? { blur } : {}) },
+      };
+      log = '设置画布背景：' + path;
+    }
+    changed();
   } else if (command.action === 'disconnect') {
     if (typeof input.edgeId !== 'string') throw invalid('edgeId 必须是连线 ID。');
     const edge = current.edges.find((edge) => edge.id === input.edgeId);
@@ -1186,7 +1234,9 @@ export function importedCanvasMediaPatch(
     target.sourceSnapshot ||
     target.sourceSnapshots ||
     target.mirror ||
-    document.edges.some((edge) => edge.from === target.id || edge.to === target.id)
+    document.edges.some(
+      (edge) => edge.kind !== 'workflow-step' && (edge.from === target.id || edge.to === target.id)
+    )
   )
     throw new Error(
       '只能原位更新无任务、无依赖连线的独立导入动画或视频；生成流程请使用原恢复入口。'

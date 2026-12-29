@@ -75,6 +75,8 @@ export interface FrameSetInfo {
   pages?: number;
   /** Start looping automatically in canvas/preview cards without requiring a Play button click. */
   autoPlay?: boolean;
+  /** Optional project-relative interactive 3D foil preview page (`assets/FoilCard/<id>/web/index.html`). */
+  interactivePreviewPath?: string;
 }
 
 export interface CanvasImageInfo {
