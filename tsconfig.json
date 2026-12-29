@@ -13,5 +13,5 @@
     "allowSyntheticDefaultImports": true
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "build", "tests"]
+  "exclude": ["node_modules", "dist", "build", "tests", "src/maker/particleEditor/client"]
 }

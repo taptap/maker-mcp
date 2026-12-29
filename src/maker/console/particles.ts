@@ -1,6 +1,6 @@
 import { sanitizeDiagnosticValue } from '../server/diagnosticRedaction.js';
 import type http from 'node:http';
-import { getManualMakerPat } from '../auth/pat.js';
+import { getConfiguredMakerPatUrl, getManualMakerPat, requestMakerPat } from '../auth/pat.js';
 import { getManualMakerJwt } from '../auth/jwt.js';
 import { loadPat, loadJwt } from '../storage.js';
 import { getMakerApiBaseUrl, getMakerEnvironment } from '../config.js';
@@ -37,6 +37,7 @@ async function download(
     });
     if (!res.ok || !res.body) {
       await res.body?.cancel();
+      const authFailed = [401, 403].includes(res.status);
       const message =
         token && res.status === 401
           ? fromEnv
@@ -45,7 +46,11 @@ async function download(
           : res.status === 403
             ? '当前 Maker 账号暂无粒子库访问权限，请确认账号权限或切换账号后重试。'
             : 'Maker 粒子资源请求失败（HTTP ' + res.status + '）。';
-      throw new ConsoleError(message, res.status || 502);
+      throw new ConsoleError(
+        message,
+        res.status || 502,
+        authFailed ? 'MAKER_AUTH_REJECTED' : undefined
+      );
     }
     let size = 0;
     const chunks: Uint8Array[] = [];
@@ -97,11 +102,14 @@ function adaptViewer(raw: string, origin: string) {
   return html;
 }
 
-async function serveParticleViewer(response: http.ServerResponse, resolveRoot: () => string) {
+async function serveParticleViewer(
+  response: http.ServerResponse,
+  resolveRoot?: () => string | undefined
+) {
   let html: string;
   let connections = "'none'";
   try {
-    const env = getMakerEnvironment(undefined, resolveRoot());
+    const env = getMakerEnvironment(undefined, resolveRoot?.());
     // Executable documents must never follow a configurable API or web URL override.
     const origin = env === 'rnd' ? 'https://fuping.agnt.xd.com' : 'https://maker.taptap.cn';
     const { bytes, headers } = await download(
@@ -158,7 +166,7 @@ export async function handleParticles(input: {
   method: string;
   suffix: string;
   params: URLSearchParams;
-  resolveRoot: () => string;
+  resolveRoot?: () => string | undefined;
   response: http.ServerResponse;
   readBody: () => Promise<Record<string, unknown>>;
   json: (status: number, value: unknown) => void;
@@ -166,12 +174,17 @@ export async function handleParticles(input: {
   const { method, suffix, params, resolveRoot, response, readBody, json } = input;
   if (method === 'GET' && suffix === 'particles/viewer')
     return serveParticleViewer(response, resolveRoot);
-  const root = resolveRoot();
-  if (method === 'GET' && suffix === 'particles/project/list')
+  const root = resolveRoot?.();
+  if (method === 'GET' && suffix === 'particles/project/list') {
+    if (!root) throw new ConsoleError('请先选择本地项目。', 400);
     return json(200, listProjectParticles(root));
-  if (method === 'GET' && suffix === 'particles/project/preview')
+  }
+  if (method === 'GET' && suffix === 'particles/project/preview') {
+    if (!root) throw new ConsoleError('请先选择本地项目。', 400);
     return json(200, preview(projectParticleBundle(root, params.get('path') || '')));
+  }
   const importing = method === 'POST' && suffix === 'particles/import';
+  if (importing && !root) throw new ConsoleError('请先选择本地项目后再导入粒子。', 400);
   if (
     !importing &&
     (method !== 'GET' ||
@@ -182,12 +195,26 @@ export async function handleParticles(input: {
   const diskPat = manualPat ? null : loadPat();
   const manualJwt = manualPat || diskPat ? null : getManualMakerJwt();
   const diskJwt = manualPat || diskPat || manualJwt ? null : loadJwt();
-  const token = (manualPat || diskPat || manualJwt || diskJwt)?.token;
+  let token = (manualPat || diskPat)?.token?.trim();
   const fromEnv = Boolean(manualPat || manualJwt);
+  if (!token) {
+    const jwt = manualJwt || diskJwt;
+    if (jwt?.token?.trim()) {
+      if (getConfiguredMakerPatUrl()) {
+        try {
+          token = (await requestMakerPat({ jwt: jwt.token.trim() }))?.token?.trim();
+        } catch {
+          // Fall back to JWT directly if silent PAT creation fails.
+        }
+      }
+      if (!token) token = jwt.token.trim();
+    }
+  }
   if (!token) {
     throw new ConsoleError(
       '未检测到 Maker 登录状态。请先运行 taptap-maker login（或在插件设置中配置 PAT）后再点击重试。',
-      401
+      401,
+      'MAKER_AUTH_REQUIRED'
     );
   }
   const base = getMakerApiBaseUrl(getMakerEnvironment(undefined, root)) + '/particles';
@@ -272,6 +299,6 @@ export async function handleParticles(input: {
     );
   }
   if (!body) return json(200, preview(bundle));
-  if (resolveRoot() !== root) throw new ConsoleError('项目已切换，请重新选择。', 409);
+  if (!root || resolveRoot?.() !== root) throw new ConsoleError('项目已切换，请重新选择。', 409);
   return json(200, importParticle(root, body.slug as string, bundle));
 }

@@ -50,6 +50,7 @@ import { runCanvasCli } from '../canvas/cli.js';
 import { runProjectCheckCli } from '../projectCheck/cli.js';
 import { runUiCli } from '../uiEditor/cli.js';
 import { runSvgCli } from '../svgEditor/cli.js';
+import { runParticleCli } from '../particleEditor/cli.js';
 import { runBuildCli } from './build.js';
 import { runQrcodeCli } from './qrcode.js';
 import { runImageCli } from './image.js';
@@ -171,6 +172,7 @@ const TWO_PART_COMMANDS = new Set([
   'image',
   'ui',
   'svg',
+  'particle',
   'canvas',
   'console',
   'settings',
@@ -200,6 +202,8 @@ const BOOLEAN_OPTIONS = new Set([
   'unlock',
   'clear_pivot',
   'force',
+  'in_place',
+  'no_premultiply',
   'transparent',
   'dry_run',
   'overwrite',
@@ -404,6 +408,11 @@ export async function runMakerCli(argv: string[]): Promise<void> {
 
   if (command === 'svg') {
     await runSvgCli(subcommand, parsed.options, parsed.positionals);
+    return;
+  }
+
+  if (command === 'particle') {
+    await runParticleCli(subcommand, parsed.options, parsed.positionals);
     return;
   }
 

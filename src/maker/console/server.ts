@@ -42,6 +42,9 @@ import { getArchitectureHtml } from './architecture/page.js';
 import { CONSOLE_BG_PATTERN_DARK_JPEG, CONSOLE_BG_PATTERN_LIGHT_JPEG } from './bgPattern.js';
 import { projectCheckImage } from './projectCheckMedia.js';
 import { handleParticles } from './particles.js';
+import { ConsoleMakerAuthManager, handleMakerAuthRoute } from './makerAuth.js';
+import { handleParticleEditorApi, serveParticleEditor } from '../particleEditor/routes.js';
+import { closeAllParticleEditorEvents } from '../particleEditor/store.js';
 import { handleProjectAssetsRoute } from './projectAssets.js';
 import { chooseProjectDirectory } from './folderPicker.js';
 import { discoverConsoleProjects } from './projectDiscovery.js';
@@ -295,6 +298,9 @@ export async function startConsoleServer(options: {
   });
   const uiRender = new UiRenderBridge();
   const urhoxWasmSessions = new UrhoXWasmSessionManager();
+  const makerAuth = new ConsoleMakerAuthManager({
+    isIsolatedHome: options.isIsolatedHome,
+  });
   const resolveProjectRoot = (key: string): string | undefined => {
     try {
       return options.registry.resolve(key).path;
@@ -609,6 +615,10 @@ export async function startConsoleServer(options: {
         await read(() => serveUiEditor(url, response), false);
         return;
       }
+      if (request.method === 'GET' && url.pathname.startsWith('/particle-editor/')) {
+        await read(() => serveParticleEditor(url, response), false);
+        return;
+      }
       if (request.method === 'GET' && url.pathname === '/favicon.ico') {
         response.writeHead(204);
         response.end();
@@ -871,6 +881,63 @@ export async function startConsoleServer(options: {
         workbenchPresence.recordOpenFailed(body.projectKey);
         json(200, { ok: true });
         return;
+      }
+      if (url.pathname.startsWith('/api/maker-auth/')) {
+        const handled = await read(
+          () =>
+            handleMakerAuthRoute({
+              method: request.method || 'GET',
+              pathname: url.pathname,
+              params: url.searchParams,
+              resolveProjectRoot: (projectKey) =>
+                projectKey ? resolveProjectRoot(projectKey) : undefined,
+              readBody: bodyForMutation,
+              json,
+              manager: makerAuth,
+              response,
+            }),
+          false
+        );
+        if (handled) {
+          if (request.method === 'GET') touchHeartbeat();
+          else touch();
+          return;
+        }
+      }
+      if (url.pathname.startsWith('/api/particles/')) {
+        const suffix = url.pathname.slice('/api/'.length);
+        await read(
+          () =>
+            handleParticles({
+              method: request.method || 'GET',
+              suffix,
+              params: url.searchParams,
+              response,
+              readBody: bodyForMutation,
+              json,
+            }),
+          suffix !== 'particles/thumbnail' && suffix !== 'particles/viewer'
+        );
+        touchHeartbeat();
+        return;
+      }
+      if (url.pathname.startsWith('/api/particle-editor/')) {
+        const subpath = url.pathname.slice('/api/particle-editor/'.length);
+        const handled = await handleParticleEditorApi({
+          request,
+          response,
+          method: request.method || 'GET',
+          subpath,
+          params: url.searchParams,
+          scopeKey: 'global',
+          json,
+        });
+        if (handled) {
+          if (subpath === 'events' || request.method === 'GET') touchHeartbeat();
+          else touch();
+          return;
+        }
+        throw new ConsoleError('Not found.', 404);
       }
       if (url.pathname.startsWith('/api/svg-editor/')) {
         if (
@@ -1246,6 +1313,36 @@ export async function startConsoleServer(options: {
           release?.();
         }
         return;
+      }
+      if (suffix?.startsWith('particle-editor/')) {
+        const subpath = suffix.slice('particle-editor/'.length);
+        const release =
+          request.method === 'POST' && (subpath === 'import-zip' || subpath === 'save-effect')
+            ? tasks.occupy(key)
+            : undefined;
+        try {
+          const projectRoot = options.registry.resolve(key).path;
+          const runHandler = () =>
+            handleParticleEditorApi({
+              request,
+              response,
+              method: request.method || 'GET',
+              subpath,
+              params: url.searchParams,
+              scopeKey: `project:${key}`,
+              projectRoot,
+              json,
+            });
+          const handled = subpath === 'events' ? await runHandler() : await read(runHandler, false);
+          if (handled) {
+            if (subpath === 'events' || request.method === 'GET') touchHeartbeat();
+            else touch();
+            return;
+          }
+          throw new ConsoleError('Not found.', 404);
+        } finally {
+          release?.();
+        }
       }
       if (suffix?.startsWith('particles/')) {
         const release =
@@ -1625,6 +1722,8 @@ export async function startConsoleServer(options: {
     shutdownError = undefined;
     draining = true;
     clearInterval(idleTimer);
+    closeAllParticleEditorEvents();
+    void makerAuth.close().catch(() => {});
     readAbort.abort();
     try {
       options.onDraining?.();

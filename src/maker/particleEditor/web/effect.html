@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>UrhoX 原生粒子分层编辑器</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="effect.css" />
+    <script type="module" src="effect-app.js"></script>
+  </head>
+  <body>
+    <header class="efx-topbar">
+      <div class="efx-title-group">
+        <span class="efx-engine-tag">UrhoX 原生引擎</span>
+        <strong id="efx-name" class="efx-name">未加载粒子</strong>
+        <span id="efx-source-badge" class="efx-pill" hidden></span>
+        <span id="efx-layer-count" class="efx-pill muted">0 层</span>
+        <span id="efx-dirty" class="efx-pill warn" hidden>未保存</span>
+      </div>
+      <div class="efx-toolbar-actions">
+        <button id="efx-go-library" title="前往公共粒子库挑选官方粒子" hidden>公共粒子库</button>
+        <select id="efx-starter-select" aria-label="切换项目粒子" title="快速切换项目中的粒子"></select>
+        <span class="efx-sep"></span>
+        <button id="efx-undo" title="撤销 Ctrl/⌘+Z" disabled>↶</button>
+        <button id="efx-redo" title="重做 Ctrl/⌘+Shift+Z" disabled>↷</button>
+        <button id="efx-reset" title="还原到刚加载时的初始状态" disabled>还原</button>
+        <span class="efx-sep"></span>
+        <button id="efx-merge-btn" title="从项目粒子或本地文件合并指定 Emitter 图层">＋ 合并层</button>
+        <details id="efx-more-menu" class="efx-more-menu">
+          <summary title="更多文件与源码操作">更多 ▾</summary>
+          <div class="efx-more-pop">
+            <button id="efx-open-file" title="打开本地 .effect 或 .zip 粒子包">打开本地 .effect / .zip</button>
+            <button id="efx-xml-btn" title="查看或直接编辑无损 .effect XML 源码">查看 / 编辑 XML 源码</button>
+            <button id="efx-download-zip" title="导出当前编辑后的完整 .effect 资源包 (.zip)">导出 ZIP 资源包</button>
+          </div>
+        </details>
+        <input id="efx-file-input" type="file" accept=".effect,.zip" hidden />
+        <button id="efx-save-btn" class="primary" title="另存为新粒子到当前 Maker 项目">另存到项目</button>
+      </div>
+    </header>
+
+    <main class="efx-workspace">
+      <!-- Left: Emitter Layers -->
+      <aside class="efx-pane efx-layers-pane">
+        <div class="efx-pane-head">
+          <h2>Emitter 图层</h2>
+          <div class="efx-head-btns">
+            <button id="efx-show-all" title="显示全部图层">全显</button>
+            <button id="efx-clear-solo" title="取消独显" hidden>退独显</button>
+            <button id="efx-dup-layer" title="复制当前选中图层">＋复制</button>
+          </div>
+        </div>
+        <div class="efx-layer-search">
+          <input id="efx-layer-filter" type="search" placeholder="筛选图层名 / 材质…" aria-label="筛选图层" />
+        </div>
+        <div id="efx-layer-list" class="efx-layer-list" role="listbox" aria-label="Emitter 图层列表"></div>
+      </aside>
+
+      <!-- Center: UrhoX WASM Stage + Multi-track Timeline -->
+      <section class="efx-center">
+        <div class="efx-stage-wrap">
+          <div id="efx-stage" class="efx-stage">
+            <div id="efx-veil" class="efx-veil">
+              <span class="efx-spinner"></span>
+              <span id="efx-veil-text">正在初始化 UrhoX 实时渲染引擎…</span>
+            </div>
+            <div id="efx-hot-badge" class="efx-hot-badge" hidden>热重载中…</div>
+          </div>
+          <div class="efx-playback">
+            <button id="efx-play" title="播放 / 暂停 (Space)">暂停</button>
+            <button id="efx-replay" title="重播 (R)">重播</button>
+            <button id="efx-loop" aria-pressed="true" title="循环播放">循环</button>
+            <select id="efx-speed" aria-label="播放速度">
+              <option value="1">1×</option>
+              <option value="0.5">0.5×</option>
+              <option value="0.25">0.25×</option>
+              <option value="0.1">0.1×</option>
+            </select>
+            <select id="efx-camera" aria-label="相机视角">
+              <option value="1">主视</option>
+              <option value="2">顶视</option>
+              <option value="3">侧视</option>
+              <option value="4">正视</option>
+            </select>
+            <input id="efx-seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="播放进度" />
+            <span id="efx-clock" class="efx-clock">0.00 / 0.00 s</span>
+            <button id="efx-log" title="切换 UrhoX 引擎日志面板">日志</button>
+          </div>
+        </div>
+
+        <section class="efx-pane efx-timeline-pane">
+          <div class="efx-pane-head">
+            <h2>分层时间轴 <small id="efx-tl-hint">拖动条块调延迟(Delay) · 拖右边缘调时长(Duration)</small></h2>
+            <div class="efx-head-btns">
+              <span id="efx-tl-span" class="efx-pill muted">总长 1.50s</span>
+            </div>
+          </div>
+          <div class="efx-tl-scroll" id="efx-tl-scroll">
+            <div class="efx-tl-ruler-row">
+              <div class="efx-tl-label-col">图层</div>
+              <div class="efx-tl-ruler" id="efx-tl-ruler" title="点击跳转播放时间"></div>
+            </div>
+            <div id="efx-tl-tracks" class="efx-tl-tracks"></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Right: Inspector -->
+      <aside class="efx-pane efx-inspector-pane">
+        <div class="efx-pane-head">
+          <h2>属性检查器</h2>
+          <span id="efx-inspector-tag" class="efx-pill muted">未选中</span>
+        </div>
+        <div class="efx-inspector-scroll">
+          <!-- Global batch adjustments -->
+          <details class="efx-card" open>
+            <summary>全局快捷调色与缩放</summary>
+            <div class="efx-card-body">
+              <div class="efx-swatches" id="efx-global-swatches"></div>
+              <div class="efx-inline-row">
+                <input id="efx-global-color" type="color" value="#ff6a2b" aria-label="自定义染色" />
+                <button id="efx-apply-tint" class="primary-soft">整体染色</button>
+              </div>
+              <div class="efx-inline-row">
+                <span class="efx-mini-label">整体尺寸</span>
+                <button data-global-size="0.75">0.75×</button>
+                <button data-global-size="1.25">1.25×</button>
+                <button data-global-size="1.5">1.5×</button>
+              </div>
+              <div class="efx-inline-row">
+                <span class="efx-mini-label">整体节奏</span>
+                <button data-global-dur="0.75">加快 0.75×</button>
+                <button data-global-dur="1.35">放慢 1.35×</button>
+              </div>
+            </div>
+          </details>
+
+          <!-- Whole-effect Texture Reskin Slots -->
+          <details class="efx-card" open>
+            <summary>贴图换皮（整包资源槽）</summary>
+            <div class="efx-card-body">
+              <p class="efx-muted">拖入或点击替换贴图（支持透明底 PNG，自动适配 UrhoX 遮罩通道），引用该图的图层实时生效。</p>
+              <div id="efx-tex-slots" class="efx-tex-slots"></div>
+            </div>
+          </details>
+
+          <div id="efx-inspector-body" class="efx-inspector-body"></div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="efx-statusbar">
+      <span id="efx-status" role="status">就绪</span>
+      <span id="efx-meta-right" class="efx-muted">Cascade v2 · 无损 XML 回写</span>
+    </footer>
+
+    <!-- Save to Project Modal -->
+    <dialog id="efx-save-dialog" class="efx-dialog" aria-labelledby="efx-save-title">
+      <div class="efx-dialog-head">
+        <h3 id="efx-save-title">另存粒子到 Maker 项目</h3>
+        <button id="efx-save-close" aria-label="关闭">×</button>
+      </div>
+      <div class="efx-dialog-body">
+        <p id="efx-save-summary" class="efx-muted"></p>
+        <div id="efx-no-project-box" class="efx-opt-box" hidden>
+          <strong>当前未绑定本地项目</strong>
+          <p class="efx-muted">顶部切换项目会重新加载编辑器并清空未保存修改；请先导出 ZIP 备份，选定项目后再通过「更多 → 打开本地」导入并另存。</p>
+          <div class="efx-inline-row">
+            <button id="efx-save-export-zip" class="primary">先导出 ZIP 备份</button>
+          </div>
+        </div>
+        <div id="efx-save-as-box" class="efx-opt-box">
+          <strong>另存为新项目粒子</strong>
+          <p id="efx-save-path-preview" class="efx-muted">写入 <code>assets/particle/&lt;目录名&gt;/</code>，自动重写材质、Shader 与贴图相对路径，不覆盖原粒子文件。</p>
+          <div class="efx-inline-row">
+            <input id="efx-save-slug" maxlength="64" placeholder="目录名（小写字母/数字/短横线，如 frost-slash-red）" aria-label="新粒子目录名" />
+            <button id="efx-do-save-as" class="primary">另存为新粒子</button>
+          </div>
+        </div>
+        <label class="efx-check-row">
+          <input id="efx-strip-hidden" type="checkbox" />
+          <span>保存时移除当前已隐藏（关闭眼睛）的图层</span>
+        </label>
+        <p id="efx-save-status" role="status" class="efx-muted"></p>
+      </div>
+    </dialog>
+
+    <!-- Merge Layers Modal -->
+    <dialog id="efx-merge-dialog" class="efx-dialog" aria-labelledby="efx-merge-title">
+      <div class="efx-dialog-head">
+        <h3 id="efx-merge-title">合并其他粒子的 Emitter 图层</h3>
+        <button id="efx-merge-close" aria-label="关闭">×</button>
+      </div>
+      <div class="efx-dialog-body">
+        <p class="efx-muted">选择一个来源粒子，勾选要合并的图层；系统会自动前缀化并复制关联的材质、Shader、贴图与模型，不会冲突。</p>
+        <div class="efx-inline-row">
+          <select id="efx-merge-source" aria-label="选择来源粒子"></select>
+          <button id="efx-merge-upload">从本地 .zip/.effect 读取</button>
+          <input id="efx-merge-file" type="file" accept=".effect,.zip" hidden />
+        </div>
+        <div id="efx-merge-layers" class="efx-merge-layers"></div>
+        <div class="efx-inline-row">
+          <input id="efx-merge-prefix" maxlength="32" value="layer_ext" placeholder="资源子目录前缀" aria-label="资源前缀" />
+          <button id="efx-merge-confirm" class="primary" disabled>合并勾选图层</button>
+        </div>
+        <p id="efx-merge-status" role="status" class="efx-muted"></p>
+      </div>
+    </dialog>
+
+    <!-- Raw XML Modal -->
+    <dialog id="efx-xml-dialog" class="efx-dialog wide" aria-labelledby="efx-xml-title">
+      <div class="efx-dialog-head">
+        <h3 id="efx-xml-title">.effect 无损 XML 源码</h3>
+        <button id="efx-xml-close" aria-label="关闭">×</button>
+      </div>
+      <div class="efx-dialog-body">
+        <textarea id="efx-xml-text" class="efx-xml-area" spellcheck="false" aria-label="Cascade XML 源码"></textarea>
+        <div class="efx-inline-row">
+          <button id="efx-xml-copy">复制 XML</button>
+          <button id="efx-xml-apply" class="primary">应用修改并热重载</button>
+          <span id="efx-xml-status" class="efx-muted"></span>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

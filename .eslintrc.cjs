@@ -34,5 +34,5 @@ module.exports = {
     'no-console': ['warn', { allow: ['warn', 'error'] }],
     'prefer-const': 'error',
   },
-  ignorePatterns: ['dist/', 'node_modules/', '*.js', 'bin/'],
+  ignorePatterns: ['dist/', 'node_modules/', '*.js', 'bin/', 'src/maker/particleEditor/client/'],
 };
