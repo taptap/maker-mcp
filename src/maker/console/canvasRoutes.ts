@@ -13,7 +13,7 @@ import { demoResourceIdFromReference, demoResourceInfo } from '../demoResources.
 import { canvasImagePreview } from './canvasImagePreview.js';
 import { canvasImageModels } from './canvasImageModels.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -94,6 +94,40 @@ function stringList(value: unknown): string[] | undefined {
   return value;
 }
 
+const FOIL_PREVIEW_SESSION_TTL_MS = 30 * 60 * 1000;
+const FOIL_PREVIEW_SESSION_MAX = 256;
+const foilPreviewSessions = new Map<string, { projectKey: string; expiresAt: number }>();
+
+function pruneFoilPreviewSessions(now: number): void {
+  for (const [token, entry] of foilPreviewSessions) {
+    if (entry.expiresAt <= now) foilPreviewSessions.delete(token);
+  }
+  while (foilPreviewSessions.size >= FOIL_PREVIEW_SESSION_MAX) {
+    const oldest = foilPreviewSessions.keys().next().value;
+    if (oldest === undefined) break;
+    foilPreviewSessions.delete(oldest);
+  }
+}
+
+function mintFoilPreviewSession(projectKey: string): string {
+  const now = Date.now();
+  pruneFoilPreviewSessions(now);
+  const token = randomBytes(16).toString('hex');
+  foilPreviewSessions.set(token, { projectKey, expiresAt: now + FOIL_PREVIEW_SESSION_TTL_MS });
+  return token;
+}
+
+export function isValidFoilPreviewSession(projectKey: string, token: string): boolean {
+  if (!/^[a-f0-9]{32}$/.test(token)) return false;
+  const entry = foilPreviewSessions.get(token);
+  if (!entry) return false;
+  if (entry.expiresAt <= Date.now()) {
+    foilPreviewSessions.delete(token);
+    return false;
+  }
+  return entry.projectKey === projectKey;
+}
+
 export async function handleCanvasProjectRoute(options: {
   request: IncomingMessage;
   response: ServerResponse;
@@ -111,6 +145,7 @@ export async function handleCanvasProjectRoute(options: {
     (!suffix.startsWith('canvases') &&
       suffix !== 'canvas-media' &&
       !suffix.startsWith('canvas-foil-preview/') &&
+      !suffix.startsWith('canvas-foil-preview-s/') &&
       !suffix.startsWith('audio-characters'))
   )
     return false;
@@ -118,19 +153,38 @@ export async function handleCanvasProjectRoute(options: {
   const files = new MakerCanvasFiles(project.path);
   try {
     const foilPreview = suffix.match(
-      /^canvas-foil-preview\/([A-Za-z0-9_-]{1,80})\/(web\/(?:index|entrance|gallery_ui|awakening|flying_cards_fx)\.html|textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm)))$/
+      /^canvas-foil-preview(?:-s\/([a-f0-9]{32}))?\/([A-Za-z0-9_-]{1,80})\/(web\/(?:index|entrance|gallery_ui|awakening|flying_cards_fx)\.html|textures\/(?:(?:print|background|repair|mask|light|phase|reverse|finish|layers_mid|print_b|background_b|repair_b|mask_b|light_b)\.png|ult_video\.(?:mp4|webm)))$/
     );
-    if (foilPreview && method === 'GET') {
-      const cardDir = path.resolve(project.path, 'assets', 'FoilCard', foilPreview[1]);
+    if (foilPreview && (method === 'GET' || method === 'HEAD')) {
+      const sessionToken = foilPreview[1];
+      const cardId = foilPreview[2];
+      const relAsset = foilPreview[3];
+      if (sessionToken !== undefined && !isValidFoilPreviewSession(key, sessionToken)) {
+        throw new ConsoleError('3D 炫卡预览会话无效或已过期。', 403);
+      }
+      const cardDir = path.resolve(project.path, 'assets', 'FoilCard', cardId);
       if (!existsSync(cardDir)) throw new ConsoleError('3D 炫卡预览文件不存在。', 404);
       const realCardDir = realpathSync(cardDir);
-      const targetFile = path.resolve(realCardDir, foilPreview[2]);
+      const targetFile = path.resolve(realCardDir, relAsset);
       if (!existsSync(targetFile)) throw new ConsoleError('3D 炫卡预览文件不存在。', 404);
       const realTarget = realpathSync(targetFile);
       if (realTarget !== realCardDir && !realTarget.startsWith(realCardDir + path.sep))
         throw new ConsoleError('预览路径无效。', 400);
-      const isHtml = foilPreview[2].endsWith('.html');
+      const isHtml = relAsset.endsWith('.html');
       if (isHtml) {
+        // Same-origin initial preview loads mint a short-lived session token and redirect to the
+        // tokenized path prefix so relative texture/sub-frame URLs carry the session capability.
+        if (!sessionToken) {
+          const minted = mintFoilPreviewSession(key);
+          const qs = searchParams.toString();
+          const location = `/api/projects/${encodeURIComponent(key)}/canvas-foil-preview-s/${minted}/${cardId}/${relAsset}${qs ? '?' + qs : ''}`;
+          response.writeHead(302, {
+            Location: location,
+            'Cache-Control': 'no-store',
+          });
+          response.end();
+          return true;
+        }
         const htmlBytes = readFileSync(realTarget);
         const htmlText = htmlBytes.toString('utf8');
         // Hash trusted, generated inline scripts without using an HTML filtering regexp.
@@ -164,13 +218,13 @@ export async function handleCanvasProjectRoute(options: {
         const rawHost = typeof request.headers.host === 'string' ? request.headers.host : '';
         const safeHost = /^[A-Za-z0-9.:-]{1,128}$/.test(rawHost) ? rawHost : '';
         const scopedPreviewPrefix = safeHost
-          ? `http://${safeHost}/api/projects/${encodeURIComponent(project.key)}/canvas-foil-preview/`
+          ? `http://${safeHost}/api/projects/${encodeURIComponent(project.key)}/canvas-foil-preview-s/${sessionToken}/`
           : '';
         // index.html and entrance.html may be nested inside the opaque-origin sandboxed
         // gallery_ui.html iframe; omitting frame-ancestors only on those sandboxed read-only
         // sub-views keeps the nested chain working without granting console origin privileges.
         const allowsNestedGalleryFrame =
-          foilPreview[2] === 'web/index.html' || foilPreview[2] === 'web/entrance.html';
+          relAsset === 'web/index.html' || relAsset === 'web/entrance.html';
         response.setHeader(
           'Content-Security-Policy',
           [
@@ -194,18 +248,30 @@ export async function handleCanvasProjectRoute(options: {
           'X-Content-Type-Options': 'nosniff',
           'Cross-Origin-Embedder-Policy': 'credentialless',
         });
-        response.end(htmlBytes);
+        if (method === 'HEAD') response.end();
+        else response.end(htmlBytes);
         return true;
       }
       const size = statSync(realTarget).size;
-      const isMp4 = foilPreview[2].endsWith('.mp4');
-      const isWebm = foilPreview[2].endsWith('.webm');
+      const isMp4 = relAsset.endsWith('.mp4');
+      const isWebm = relAsset.endsWith('.webm');
       const contentType = isMp4 ? 'video/mp4' : isWebm ? 'video/webm' : 'image/png';
-      // Read-only textures/videos allow opaque-origin sandboxed WebGL2 preview iframes to sample them.
-      const mediaCorsHeaders = {
-        'Access-Control-Allow-Origin': '*',
-        'Cross-Origin-Resource-Policy': 'cross-origin',
-      };
+      // Only session-tokenized texture/video reads from the sandboxed opaque-origin preview get
+      // cross-origin resource access; CORS ACAO is scoped specifically to Origin: null (not '*').
+      const mediaCorsHeaders: Record<string, string> = sessionToken
+        ? request.headers.origin === 'null'
+          ? {
+              'Access-Control-Allow-Origin': 'null',
+              Vary: 'Origin',
+              'Cross-Origin-Resource-Policy': 'cross-origin',
+            }
+          : {
+              Vary: 'Origin',
+              'Cross-Origin-Resource-Policy': 'cross-origin',
+            }
+        : {
+            'Cross-Origin-Resource-Policy': 'same-origin',
+          };
       if (isMp4 || isWebm) {
         const rangeHeader = request.headers.range;
         if (typeof rangeHeader === 'string' && rangeHeader.length > 0) {
@@ -235,7 +301,8 @@ export async function handleCanvasProjectRoute(options: {
             'X-Content-Type-Options': 'nosniff',
             ...mediaCorsHeaders,
           });
-          await pipeline(createReadStream(realTarget, { start, end }), response);
+          if (method === 'HEAD') response.end();
+          else await pipeline(createReadStream(realTarget, { start, end }), response);
           return true;
         }
         response.writeHead(200, {
@@ -246,7 +313,8 @@ export async function handleCanvasProjectRoute(options: {
           'X-Content-Type-Options': 'nosniff',
           ...mediaCorsHeaders,
         });
-        await pipeline(createReadStream(realTarget), response);
+        if (method === 'HEAD') response.end();
+        else await pipeline(createReadStream(realTarget), response);
         return true;
       }
       response.writeHead(200, {
@@ -256,7 +324,8 @@ export async function handleCanvasProjectRoute(options: {
         'X-Content-Type-Options': 'nosniff',
         ...mediaCorsHeaders,
       });
-      await pipeline(createReadStream(realTarget), response);
+      if (method === 'HEAD') response.end();
+      else await pipeline(createReadStream(realTarget), response);
       return true;
     }
     const characters = suffix.match(/^(?:canvases\/)?audio-characters(?:\/([a-zA-Z0-9_-]+))?$/);

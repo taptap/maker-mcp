@@ -280,46 +280,70 @@ describe('official Card FX builtin canvas presets (category: 卡牌)', () => {
         return { status, headers: outHeaders, body: Buffer.concat(chunks) };
       };
 
-      const htmlRes = await invoke('canvas-foil-preview/test_card/web/index.html');
+      // Initial un-tokenized HTML load mints a session token and 302-redirects to tokenized prefix
+      const redirectRes = await invoke('canvas-foil-preview/test_card/web/index.html');
+      expect(redirectRes.status).toBe(302);
+      const locMatch =
+        /^\/api\/projects\/proj_key_1\/canvas-foil-preview-s\/([a-f0-9]{32})\/test_card\/web\/index\.html$/.exec(
+          redirectRes.headers.location || ''
+        );
+      expect(locMatch).not.toBeNull();
+      const sessionToken = locMatch![1];
+
+      const htmlRes = await invoke(
+        `canvas-foil-preview-s/${sessionToken}/test_card/web/index.html`
+      );
       expect(htmlRes.status).toBe(200);
       const expectedHash = `'sha256-${createHash('sha256').update(scriptBody).digest('base64')}'`;
       expect(htmlRes.headers['content-security-policy']).toContain('sandbox allow-scripts');
       expect(htmlRes.headers['content-security-policy']).toContain("connect-src 'none'");
       expect(htmlRes.headers['content-security-policy']).toContain(`script-src ${expectedHash}`);
       expect(htmlRes.headers['content-security-policy']).toContain(
-        'http://127.0.0.1:56994/api/projects/proj_key_1/canvas-foil-preview/'
+        `http://127.0.0.1:56994/api/projects/proj_key_1/canvas-foil-preview-s/${sessionToken}/`
       );
       // Nested child views (index.html / entrance.html) omit frame-ancestors so opaque-origin
       // gallery_ui.html can embed them, while gallery_ui.html itself retains frame-ancestors 'self'.
       expect(htmlRes.headers['content-security-policy']).not.toContain('frame-ancestors');
 
       fs.writeFileSync(path.join(webDir, 'gallery_ui.html'), html, 'utf8');
-      const galleryRes = await invoke('canvas-foil-preview/test_card/web/gallery_ui.html');
+      const galleryRes = await invoke(
+        `canvas-foil-preview-s/${sessionToken}/test_card/web/gallery_ui.html`
+      );
       expect(galleryRes.status).toBe(200);
       expect(galleryRes.headers['content-security-policy']).toContain('sandbox allow-scripts');
       expect(galleryRes.headers['content-security-policy']).toContain("frame-ancestors 'self'");
 
       // bytes=0-0 must return exactly 1 byte, not the entire file
-      const r0 = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
-        range: 'bytes=0-0',
-      });
+      const r0 = await invoke(
+        `canvas-foil-preview-s/${sessionToken}/test_card/textures/ult_video.mp4`,
+        {
+          range: 'bytes=0-0',
+          origin: 'null',
+        }
+      );
       expect(r0.status).toBe(206);
       expect(r0.headers['content-range']).toBe('bytes 0-0/16');
       expect(r0.body.toString('utf8')).toBe('0');
-      expect(r0.headers['access-control-allow-origin']).toBe('*');
+      expect(r0.headers['access-control-allow-origin']).toBe('null');
 
       // Suffix range bytes=-5 must return the last 5 bytes
-      const rSuffix = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
-        range: 'bytes=-5',
-      });
+      const rSuffix = await invoke(
+        `canvas-foil-preview-s/${sessionToken}/test_card/textures/ult_video.mp4`,
+        {
+          range: 'bytes=-5',
+        }
+      );
       expect(rSuffix.status).toBe(206);
       expect(rSuffix.headers['content-range']).toBe('bytes 11-15/16');
       expect(rSuffix.body.toString('utf8')).toBe('BCDEF');
 
       // Invalid / out-of-range returns 416
-      const rBad = await invoke('canvas-foil-preview/test_card/textures/ult_video.mp4', {
-        range: 'bytes=99-120',
-      });
+      const rBad = await invoke(
+        `canvas-foil-preview-s/${sessionToken}/test_card/textures/ult_video.mp4`,
+        {
+          range: 'bytes=99-120',
+        }
+      );
       expect(rBad.status).toBe(416);
       expect(rBad.headers['content-range']).toBe('bytes */16');
     } finally {
@@ -440,25 +464,72 @@ describe('official Card FX builtin canvas presets (category: 卡牌)', () => {
     try {
       const base = `${server.origin}/api/projects/${registered.key}`;
 
-      // Opaque-origin sandboxed preview texture read (Origin: null, Sec-Fetch-Site: cross-site) succeeds
-      const texRes = await fetch(`${base}/canvas-foil-preview/test_card/textures/print.png`, {
-        headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+      // External site cannot mint a preview session via cross-site navigation or read raw textures
+      const crossSiteMint = await fetch(`${base}/canvas-foil-preview/test_card/web/index.html`, {
+        redirect: 'manual',
+        headers: { 'sec-fetch-site': 'cross-site' },
       });
-      expect(texRes.status).toBe(200);
-      expect(texRes.headers.get('access-control-allow-origin')).toBe('*');
+      expect(crossSiteMint.status).toBe(403);
 
-      // Gallery-nested child iframe navigation (Sec-Fetch-Dest: iframe, Sec-Fetch-Site: cross-site) succeeds
-      const childRes = await fetch(`${base}/canvas-foil-preview/test_card/web/index.html`, {
-        headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' },
+      const untokenizedTex = await fetch(
+        `${base}/canvas-foil-preview/test_card/textures/print.png`,
+        {
+          headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+        }
+      );
+      expect(untokenizedTex.status).toBe(403);
+
+      const forgedTokenTex = await fetch(
+        `${base}/canvas-foil-preview-s/${'a'.repeat(32)}/test_card/textures/print.png`,
+        {
+          headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+        }
+      );
+      expect(forgedTokenTex.status).toBe(403);
+
+      // Same-origin console load mints a valid short-lived preview session token via 302
+      const mintRes = await fetch(`${base}/canvas-foil-preview/test_card/web/index.html?embed=1`, {
+        redirect: 'manual',
+        headers: { 'sec-fetch-site': 'same-origin' },
       });
+      expect(mintRes.status).toBe(302);
+      const location = mintRes.headers.get('location') || '';
+      const tokenMatch =
+        /\/canvas-foil-preview-s\/([a-f0-9]{32})\/test_card\/web\/index\.html\?embed=1$/.exec(
+          location
+        );
+      expect(tokenMatch).not.toBeNull();
+      const token = tokenMatch![1];
+
+      // Opaque-origin sandboxed preview texture read WITH valid session token succeeds
+      const texRes = await fetch(
+        `${base}/canvas-foil-preview-s/${token}/test_card/textures/print.png`,
+        {
+          headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+        }
+      );
+      expect(texRes.status).toBe(200);
+      expect(texRes.headers.get('access-control-allow-origin')).toBe('null');
+      expect(texRes.headers.get('vary')).toBe('Origin');
+
+      // Gallery-nested child iframe navigation WITH valid session token succeeds
+      const childRes = await fetch(
+        `${base}/canvas-foil-preview-s/${token}/test_card/web/index.html`,
+        {
+          headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' },
+        }
+      );
       expect(childRes.status).toBe(200);
       expect(childRes.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
       expect(childRes.headers.get('content-security-policy')).not.toContain('frame-ancestors');
 
-      // Foreign web origin is still rejected with 403 even on read-only foil textures
-      const foreignRes = await fetch(`${base}/canvas-foil-preview/test_card/textures/print.png`, {
-        headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
-      });
+      // Foreign web origin is still rejected with 403 even with a valid session token
+      const foreignRes = await fetch(
+        `${base}/canvas-foil-preview-s/${token}/test_card/textures/print.png`,
+        {
+          headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+        }
+      );
       expect(foreignRes.status).toBe(403);
 
       // Opaque-origin write attempt against console API is still rejected with 403
