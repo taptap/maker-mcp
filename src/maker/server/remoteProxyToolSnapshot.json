@@ -238,7 +238,7 @@
     },
     {
       "name": "create_3d_asset",
-      "description": "Manage the complete Maker 3D asset lifecycle. Use action=\"start\" to begin, action=\"query\" to check progress, action=\"get_options\" to inspect step options, action=\"continue\" after review, and action=\"post_process\" for supported follow-up operations. Use direct generation when no review checkpoint is needed, and reviewed generation when the user needs a preview before final generation. For reviewed generation, show every returned preview and wait for explicit user approval before action=\"continue\"; never approve a review step automatically. Supported prompt, image, strategy, quality, and post-processing fields are defined by the input schema. Local image inputs are normalized for the remote service. The local proxy attempts to materialize completed model delivery under assets/model and review images under assets/image; use local_delivery, preview_assets, and other returned local paths when present. This tool is not retried automatically by the local Maker runtime. If its response is interrupted after dispatch, its execution state may be unknown. For generation, usage, or state-changing operations, verify remote output, state, and usage before deciding whether to retry explicitly.",
+      "description": "Manage the complete Maker 3D asset lifecycle. Use action=\"start\" to begin, action=\"query\" to check progress, action=\"get_options\" to inspect step options, action=\"continue\" after review, and action=\"post_process\" for supported follow-up operations. Use direct generation when no review checkpoint is needed, and reviewed generation when the user needs a preview before final generation. For reviewed generation, show every returned preview and wait for explicit user approval before action=\"continue\"; never approve a review step automatically. Choose payload.options.model_series=\"p_series\" (default, model-adaptive face count) or \"h_series\" (high-precision model, defaults to 300,000 faces and supports up to 1,000,000 on the MDL pipeline; recommended face_limit >= 20000) only at action=\"start\". Supported prompt, image, strategy, quality, and post-processing fields are defined by the input schema. Local image inputs are normalized for the remote service. The local proxy attempts to materialize completed model delivery under assets/model and review images under assets/image; use local_delivery, preview_assets, and other returned local paths when present. This tool is not retried automatically by the local Maker runtime. If its response is interrupted after dispatch, its execution state may be unknown. For generation, usage, or state-changing operations, verify remote output, state, and usage before deciding whether to retry explicitly.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -261,7 +261,7 @@
           },
           "payload": {
             "type": "object",
-            "description": "Action payload. For start: { generation_strategy?: \"direct\"|\"reviewed\", quality_tier?: \"fast\"|\"balanced\"|\"high_quality\", prompt?: string, images?: {front,left?,back?,right?}, options?: object }. For continue: { confirm?: true, images?: object, options?: object }. For post_process: { operation: \"rig\"|\"texture\"|\"retopology\"|\"convert\", options?: object }. Advanced options are service-controlled and may be ignored by policy.",
+            "description": "Action payload. For start: { generation_strategy?: \"direct\"|\"reviewed\", quality_tier?: \"fast\"|\"balanced\"|\"high_quality\", prompt?: string, images?: {front,left?,back?,right?}, options?: object }. For continue: { confirm?: true } (reuses the model_series and generation policy selected at start). For post_process: { operation: \"rig\"|\"texture\"|\"retopology\"|\"convert\", options?: object }. Advanced options are service-controlled and may be ignored by policy.",
             "properties": {
               "generation_strategy": {
                 "type": "string",
@@ -271,7 +271,7 @@
               "quality_tier": {
                 "type": "string",
                 "enum": ["fast", "balanced", "high_quality"],
-                "description": "Final model quality tier, independent from workflow strategy. Use fast only for simple low-importance props or rough throwaway objects. Use balanced by default for ordinary assets. Use high_quality when the final model needs higher face limit and detailed texture settings."
+                "description": "Quality tier controlling texture quality, polling wait budget, and reviewed front-view image preset, independent from workflow strategy. Use fast for quick runs, balanced by default, and high_quality when detailed textures are needed. Face counts are no longer forced by tier (p_series uses model-adaptive counts; h_series defaults to 300,000 faces on the MDL pipeline)."
               },
               "operation": {
                 "type": "string",
@@ -310,7 +310,7 @@
               },
               "options": {
                 "type": "object",
-                "description": "Advanced options; call action=\"get_options\" with the matching step_id for the enum values and defaults. For start with a text prompt: image_profile/image_model/image_quality/image_template tune the reviewed front-view image generation, and explicit values override the profile. For post_process: input/source_task_id/source_url can override the default current asset input; rig supports rig_type/model/spec and uses the service-controlled output format; texture supports texture_prompt/pbr/texture_quality/texture_alignment/bake; retopology supports face_limit/model/quad/bake; convert requires format and supports face_limit/texture_size/fbx_preset."
+                "description": "Advanced options; call action=\"get_options\" with the matching step_id for the enum values and defaults. For start: model_series (\"p_series\" default with model-adaptive face count, or \"h_series\" high-precision model defaulting to 300,000 faces with recommended face_limit >= 20000; only selectable at start) and face_limit (omit for p_series adaptive or h_series 300,000 default; validated against the selected model supported MDL range, up to 1,000,000 for h_series). For start with a text prompt: image_profile/image_model/image_quality/image_template tune the reviewed front-view image generation, and explicit values override the profile. For post_process: input/source_task_id/source_url can override the default current asset input; rig supports rig_type/model/spec and uses the service-controlled output format; texture supports texture_prompt/pbr/texture_quality/texture_alignment/bake; retopology supports face_limit/model/quad/bake (v2.0 omits face_limit by default for adaptive reduction; v1.0 requires face_limit); convert requires format and supports face_limit/texture_size/fbx_preset."
               },
               "confirm": { "type": "boolean" }
             }

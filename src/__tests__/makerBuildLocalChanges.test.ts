@@ -3556,6 +3556,10 @@ describe('maker build local-change guard', () => {
         payload: {
           generation_strategy: 'reviewed',
           quality_tier: 'balanced',
+          options: {
+            model_series: 'h_series',
+            face_limit: 300000,
+          },
           images: {
             front: 'hero_front',
             left: 'assets/image/hero-left.png',
@@ -3571,6 +3575,10 @@ describe('maker build local-change guard', () => {
     expect(args.payload).toEqual({
       generation_strategy: 'reviewed',
       quality_tier: 'balanced',
+      options: {
+        model_series: 'h_series',
+        face_limit: 300000,
+      },
       images: {
         front: 'https://example.test/hero-front.png',
         left: dataUrl('image/png', 'left-image'),

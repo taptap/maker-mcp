@@ -69,6 +69,21 @@ describe('Maker tool description override coverage', () => {
     expect(toolSchema('create_3d_asset')?.properties.payload.properties).toHaveProperty(
       'subject_type'
     );
+    expect(
+      proxySnapshot.tools.find((tool) => tool.name === 'create_3d_asset')?.description
+    ).toContain('model_series="p_series"');
+    expect(
+      proxySnapshot.tools.find((tool) => tool.name === 'create_3d_asset')?.description
+    ).toContain('"h_series"');
+    expect(
+      toolSchema('create_3d_asset')?.properties.payload.properties.options.description
+    ).toContain('model_series');
+    expect(
+      toolSchema('create_3d_asset')?.properties.payload.properties.options.description
+    ).toContain('1,000,000 for h_series');
+    expect(
+      toolSchema('create_3d_asset')?.properties.payload.properties.quality_tier.description
+    ).toContain('300,000 faces on the MDL pipeline');
     expect(toolSchema('generate_image')?.properties.model.enum).toEqual([
       'default',
       'nanobanana',

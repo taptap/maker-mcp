@@ -143,6 +143,7 @@ const MAKER_REMOTE_PROXY_PUBLIC_DESCRIPTIONS: Readonly<Record<string, string>> =
     'Manage the complete Maker 3D asset lifecycle. Use action="start" to begin, action="query" to check progress, action="get_options" to inspect step options, action="continue" after review, and action="post_process" for supported follow-up operations.',
     'Use direct generation when no review checkpoint is needed, and reviewed generation when the user needs a preview before final generation.',
     'For reviewed generation, show every returned preview and wait for explicit user approval before action="continue"; never approve a review step automatically.',
+    'Choose payload.options.model_series="p_series" (default, model-adaptive face count) or "h_series" (high-precision model, defaults to 300,000 faces and supports up to 1,000,000 on the MDL pipeline; recommended face_limit >= 20000) only at action="start".',
     'Supported prompt, image, strategy, quality, and post-processing fields are defined by the input schema.',
     'Local image inputs are normalized for the remote service. The local proxy attempts to materialize completed model delivery under assets/model and review images under assets/image; use local_delivery, preview_assets, and other returned local paths when present.',
   ].join(' '),
