@@ -248,11 +248,12 @@ When a user-requested submit/push/build fails with `cloud_workspace_blocked` or 
 1. **Two-step check**: run `taptap-maker git cloud-status --target-dir <PROJECT_DIR>` and
    `taptap-maker git cloud-diff --target-dir <PROJECT_DIR>`.
 2. **Recover directly** (once per path, no blind loops):
-   - Cloud dirty/untracked: run `taptap-maker git cloud-commit --target-dir <PROJECT_DIR> --message "<summary>" --all`
-     (on timeout/`outcomeUnknown`, check `cloud-status` first), then `git sync`, then retry
-     `maker_build_current_directory`.
-   - Cloud clean & remote ahead (`non-fast-forward`/`fetch first`): run `git sync`, then retry
-     `maker_build_current_directory`.
+   - Cloud dirty/untracked: run
+     `taptap-maker git cloud-commit --target-dir <PROJECT_DIR> --message "<summary>" --all`
+     (on timeout/`outcomeUnknown`, check `cloud-status` first), then
+     `taptap-maker git sync --target-dir <PROJECT_DIR>`, then retry `maker_build_current_directory`.
+   - Cloud clean & remote ahead (`non-fast-forward`/`fetch first`): run
+     `taptap-maker git sync --target-dir <PROJECT_DIR>`, then retry `maker_build_current_directory`.
    - `merge_conflict`: compare local and `origin/main` for `conflict_files`, merge safe changes
      autonomously (e.g. `.gitignore`, config/meta), commit, and retry `maker_build_current_directory`.
 3. **Report only if all paths fail or hit a hard block** (403 non-owner, Git lock / 塔拉拉 concurrent
@@ -266,8 +267,8 @@ locks or loop `push`/`sync`/`cloud-commit`; report the cause so the user retries
 `forbidden_path` means remove forbidden paths from the unpushed commit (keep local files) and retry.
 
 When `push_recovery` is returned, run the recovery playbook and retry `maker_build_current_directory`
-without asking for generic `git push`, branches, or PRs; only report the preserved local commit if
-recovery still fails.
+without creating a new branch or PR. Do not ask for permission to run a generic `git push`. Only
+report the preserved local commit if recovery still fails.
 
 ## Pull And Conflict Handling
 
