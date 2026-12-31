@@ -177,12 +177,25 @@ describe('Maker cloud workspace push repair', () => {
       ' ! [remote rejected] HEAD -> main (Could not update working tree to new HEAD)',
       'remote: [pre-receive] 推送被拒：本次推送要修改的路径在云端工作区有未提交改动或未跟踪文件：',
       'remote: [push-to-checkout] 推送被拒：本次推送要修改的路径在云端工作区有未提交改动或未跟踪文件：',
+      'remote: [pre-receive] 推送被拒：云端工作区存在未跟踪文件 scripts/',
+      'remote: [pre-receive] rejected because cloud workspace has uncommitted changes',
       fullRealPreReceiveRejection,
     ]) {
       expect(isCloudWorkspaceBlockedMessage(message)).toBe(true);
       expect(classifyGitFailure(`${message}\nerror: failed to push some refs`)).toBe(
         'cloud_workspace_blocked'
       );
+    }
+
+    for (const stderr of [
+      'remote: [pre-receive] 推送被拒：云端工作区存在未跟踪文件 scripts/',
+      ' ! [rejected] HEAD -> main (fetch first)',
+    ]) {
+      const failure = createGitFailure({ stage: 'push', stderr });
+      expect(failure.nextAction).toContain('先不要停下来询问用户');
+      expect(failure.nextAction).toContain('cloud-status');
+      expect(failure.nextAction).toContain('cloud-diff');
+      expect(failure.nextAction).toContain('cloud-commit');
     }
     const aliasRejection =
       'remote: 拒绝推送：_uploads 是平台资源入口，不能新增跟踪、替换或删除；已有正确链接须原样保留（refs/heads/main）\n ! [remote rejected] HEAD -> main (pre-receive hook declined)';

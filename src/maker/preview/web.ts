@@ -20,6 +20,7 @@ import {
   type PreviewAssetServer,
 } from './assets.js';
 import { loadLocalWebRuntimeBundle } from './webRuntime.js';
+import { readPreviewUiPrefs, type PreviewUiPrefs } from './uiPrefs.js';
 import { previewWindow } from './windowSettings.js';
 import { PreviewLogs } from './evidence.js';
 import { sanitizeDiagnosticValue } from '../server/diagnosticRedaction.js';
@@ -93,15 +94,18 @@ export function injectWebGuestSkipLogin(playerHtml: string): string {
 /** Inject Maker Live UI 3-column workbench, early viewport framing, and hot-reload overlay assets. */
 export function injectWebLiveUiOverlay(
   playerHtml: string,
-  options?: { screenOrientation?: 'portrait' | 'landscape' }
+  options?: { screenOrientation?: 'portrait' | 'landscape'; uiPrefs?: PreviewUiPrefs }
 ): string {
   if (playerHtml.includes('/web-runtime/live-ui/overlay.js')) return playerHtml;
   const orientation = options?.screenOrientation === 'portrait' ? 'portrait' : 'landscape';
   const defaultW = orientation === 'portrait' ? 1080 : 1920;
   const defaultH = orientation === 'portrait' ? 1920 : 1080;
+  const uiPrefsSnippet = options?.uiPrefs
+    ? `window.__MAKER_PREVIEW_META__.uiPrefs=${JSON.stringify(options.uiPrefs).replace(/</g, '\\u003c')};`
+    : '';
   // Apply initial framed aspect ratio synchronously in <head> before index.min.js boots WebGL.
   const prebootScript =
-    `<script>(function(){var o=${JSON.stringify(orientation)};window.__MAKER_PREVIEW_META__={orientation:o};` +
+    `<script>(function(){var o=${JSON.stringify(orientation)};window.__MAKER_PREVIEW_META__={orientation:o};${uiPrefsSnippet}` +
     `var r=document.documentElement;var w=${defaultW},h=${defaultH},fill=false;` +
     `try{var raw=localStorage.getItem('maker_live_viewport_v1');if(raw){var s=JSON.parse(raw);` +
     `if(s&&s.preset==='fill'){fill=true;}else if(s&&s.w>0&&s.h>0){w=s.w;h=s.h;}}}catch(e){}` +
@@ -199,7 +203,10 @@ export class WebPreviewRuntime {
       ]);
       if (this.stopping) throw new Error('CANCELLED');
       const baseHtml = authMode === 'guest' ? injectWebGuestSkipLogin(rawHtml) : rawHtml;
-      const playerHtml = injectWebLiveUiOverlay(baseHtml, { screenOrientation });
+      const playerHtml = injectWebLiveUiOverlay(baseHtml, {
+        screenOrientation,
+        uiPrefs: readPreviewUiPrefs(),
+      });
       this.preparation = preparation;
       if (this.stopping) throw new Error('CANCELLED');
       const source = String(this.preparation.source_directory);

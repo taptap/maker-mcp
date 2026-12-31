@@ -51,7 +51,7 @@ export class MakerGitError extends Error {
  * when the cloud workspace has uncommitted changes and cannot accept a push.
  */
 const CLOUD_WORKSPACE_BLOCKED_PATTERN =
-  /Working directory has (?:unstaged|staged) changes|Could not update working tree to new HEAD|\[(?:pre-receive|push-to-checkout)\][^\n]*云端工作区有未提交改动/i;
+  /Working directory has (?:unstaged|staged) changes|Could not update working tree to new HEAD|\[(?:pre-receive|push-to-checkout)\][^\n]*(?:云端工作区[^\n]*(?:未提交|未跟踪)|未提交改动|未跟踪文件|uncommitted|untracked)/i;
 
 const PLATFORM_RESOURCE_ALIAS_PATTERN = /是平台资源入口，不能新增跟踪、替换或删除/i;
 
@@ -244,7 +244,10 @@ export function nextActionForFailure(
   message = ''
 ): string {
   const remoteDiagnosis =
-    '先把 failure.stderr/stdout 的远端报错原文如实告诉用户，并据此判断原因；原因不明确时，用 `taptap-maker git cloud-status --target-dir <项目目录>` 查看云端状态、`taptap-maker git cloud-diff --target-dir <项目目录>` 查看差异（不含未跟踪文件内容）。若确认需要提交云端改动以完成用户要求的推送，可用 `taptap-maker git cloud-commit --target-dir <项目目录> --message MSG --all`（仅项目 owner；协作者无权提交云端改动，请告知用户联系项目所有者或让塔拉拉在 Maker 网页端提交），再用 `taptap-maker git sync --target-dir <项目目录>` 合并并重试原提交/构建操作。云端干净或错误另有原因时按实际原因处理，不要反复 sync 或提交；若此前 cloud-commit 超时或结果未知，先查状态，不要盲目重试。';
+    '先不要停下来询问用户或让用户做选择，直接按预案自查并尝试恢复（用户已发起提交/构建，无需二次确认）：' +
+    '(1) 两步查：依次运行 `taptap-maker git cloud-status --target-dir <项目目录>` 和 `taptap-maker git cloud-diff --target-dir <项目目录>`（不含未跟踪文件内容）；' +
+    '(2) 预案恢复：若云端有未提交或未跟踪改动，直接运行 `taptap-maker git cloud-commit --target-dir <项目目录> --message "<改动摘要>" --all`（若超时或结果未知先查 `cloud-status`，不要盲目重试）→ `taptap-maker git sync --target-dir <项目目录>` → 重试 `maker_build_current_directory`；若云端干净且是远端领先（non-fast-forward / fetch first），直接 `taptap-maker git sync --target-dir <项目目录>` 后重试；' +
+    '(3) 仅当上述预案全部失败，或命中无法自解的硬错误（如 403 非项目所有者无权提交云端、疑似塔拉拉并发写锁、409 服务端异常状态或未知服务端报错）时，再由 AI 分析清楚具体原因并连同 failure.stderr/stdout 原文直接告知用户，不要把 Git 选项抛给用户做决定。';
   switch (classification) {
     case 'git_missing':
       return '本机未检测到可用的 Git。请用户自行安装 Git，并在 `git --version` 可用后重启 MCP 客户端再重试；安装前不要执行 clone、fetch、commit 或 push。';
@@ -260,9 +263,9 @@ export function nextActionForFailure(
       }
       return '本地 commit 包含 Maker 远端禁止提交的路径或目录。远端 pre-receive hook 已返回具体 forbidden pattern；这不是鉴权问题，不要刷新 Maker PAT。请按 stderr 中的 pattern 找到对应文件，把这些路径从本地 commit 移除（例如保留工作区文件但取消跟踪后修正当前未推送 commit），确认 git status 不再包含这些路径后，再重试 maker_build_current_directory。';
     case 'cloud_workspace_blocked':
-      return `云端工作区阻塞推送，自动恢复未完成。${remoteDiagnosis}`;
+      return `云端工作区未提交改动阻塞推送，自动恢复未完成。${remoteDiagnosis}`;
     case 'merge_conflict':
-      return '合并 Maker 远端 main 时发生冲突，已自动取消合并，本地提交和文件保持原样。请读取 failure.conflict_files 中文件的本地内容和 origin/main 的对应版本，确认保留方案后修改并提交，再重试 maker_build_current_directory。';
+      return '合并 Maker 远端 main 时发生冲突，已自动取消合并，本地提交和文件保持原样。请不要先停下来让用户选择：直接读取 failure.conflict_files 中文件的本地版本和 origin/main 对应版本，按合理语义自主合并（如 .gitignore/配置项取并集、保留有效改动）并提交后重试 maker_build_current_directory；仅当确实无法自主判断或重试仍失败时，再说明具体冲突原因。';
     case 'remote_rejected':
       return `远端拒绝了本次推送，本地提交已保留。${remoteDiagnosis}`;
     case 'local':

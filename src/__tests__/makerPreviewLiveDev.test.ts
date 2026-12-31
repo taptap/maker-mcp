@@ -27,6 +27,7 @@ import * as assets from '../maker/preview/assets.js';
 import * as prepare from '../maker/preview/prepare.js';
 import * as network from '../maker/preview/network.js';
 import * as previewSession from '../maker/preview/session.js';
+import { readPreviewUiPrefs, savePreviewUiPrefs } from '../maker/preview/uiPrefs.js';
 import { injectWebLiveUiOverlay, WebPreviewRuntime } from '../maker/preview/web.js';
 
 function requestHttp(
@@ -1785,5 +1786,97 @@ describe('Maker preview live UI & hot reload', () => {
     expect(summary.yogaCallCount).toBeGreaterThanOrEqual(3);
     expect(LIVE_UI_OVERLAY_JS).toContain('removeKeys');
     expect(LIVE_UI_OVERLAY_JS).toContain('revertProps');
+  });
+
+  test('persists Web preview pill edge-retract preferences across projects and serves /ui-live/prefs', async () => {
+    const savedHome = process.env.TAPTAP_MAKER_HOME;
+    const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'maker-ui-prefs-home-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'maker-ui-prefs-proj-'));
+    dirs.push(tempHome, root);
+    process.env.TAPTAP_MAKER_HOME = tempHome;
+    try {
+      expect(readPreviewUiPrefs()).toEqual({
+        pillFolded: false,
+        pillDock: 'right',
+        pillY: null,
+        updatedAt: 0,
+      });
+
+      const saved = savePreviewUiPrefs({ pillFolded: true, pillDock: 'left', pillY: 0.25 });
+      expect(saved).toMatchObject({ pillFolded: true, pillDock: 'left', pillY: 0.25 });
+      expect(saved.updatedAt).toBeGreaterThan(0);
+      expect(readPreviewUiPrefs()).toEqual(saved);
+
+      const injected = injectWebLiveUiOverlay('<html><head></head><body></body></html>', {
+        screenOrientation: 'landscape',
+        uiPrefs: saved,
+      });
+      expect(injected).toContain('"pillFolded":true');
+      expect(injected).toContain('"pillDock":"left"');
+
+      expect(LIVE_UI_OVERLAY_CSS).toContain('#mlui-pill.compact.dock-right');
+      expect(LIVE_UI_OVERLAY_CSS).toContain('#mlui-pill.compact.dock-left');
+      expect(LIVE_UI_OVERLAY_JS).toContain('/ui-live/prefs');
+      expect(LIVE_UI_OVERLAY_JS).toContain('dockRight');
+      expect(LIVE_UI_OVERLAY_JS).toContain('expandLeft');
+
+      const { source } = createMinimalWebDistProject(root);
+      const server = await assets.startPreviewAssetServer(
+        source,
+        undefined,
+        {
+          hostname: '127.0.0.1',
+          port: 0,
+          playerHtml: injected,
+          authMode: 'guest',
+          projectRoot: root,
+          enableLiveDev: true,
+        },
+        root
+      );
+      try {
+        const origin = new URL(server.url).origin;
+        const getRes = await requestHttp(`${origin}/ui-live/prefs`);
+        expect(getRes.status).toBe(200);
+        expect(JSON.parse(getRes.body)).toEqual(saved);
+
+        // Cross-origin POST must still be rejected by CSRF guard
+        const csrfRes = await requestHttp(`${origin}/ui-live/prefs`, {
+          method: 'POST',
+          headers: { Origin: 'http://evil.example', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pillFolded: false }),
+        });
+        expect(csrfRes.status).toBe(403);
+
+        // Invalid payload must return 400
+        const badRes = await requestHttp(`${origin}/ui-live/prefs`, {
+          method: 'POST',
+          headers: { Origin: origin, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pillFolded: 'yes' }),
+        });
+        expect(badRes.status).toBe(400);
+
+        // Valid same-origin POST updates user-level prefs
+        const postRes = await requestHttp(`${origin}/ui-live/prefs`, {
+          method: 'POST',
+          headers: {
+            Origin: origin,
+            'Sec-Fetch-Site': 'same-origin',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ pillFolded: false, pillDock: 'right', pillY: 0.4 }),
+        });
+        expect(postRes.status).toBe(200);
+        const updated = JSON.parse(postRes.body);
+        expect(updated).toMatchObject({ pillFolded: false, pillDock: 'right', pillY: 0.4 });
+        expect(updated.updatedAt).toBeGreaterThan(saved.updatedAt);
+        expect(readPreviewUiPrefs()).toEqual(updated);
+      } finally {
+        await server.close();
+      }
+    } finally {
+      if (savedHome === undefined) delete process.env.TAPTAP_MAKER_HOME;
+      else process.env.TAPTAP_MAKER_HOME = savedHome;
+    }
   });
 });
