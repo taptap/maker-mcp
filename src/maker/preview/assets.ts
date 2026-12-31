@@ -91,7 +91,7 @@ export class PreviewRestartRequired extends Error {}
 export interface WebPreviewAssetOptions {
   hostname: string;
   port: number;
-  playerHtml: string;
+  playerHtml: string | (() => string);
   authMode: PreviewAuthMode;
   game?: string;
   directConnectParams?: string;
@@ -623,8 +623,9 @@ export async function startPreviewAssetServer(
           response.writeHead(400).end();
           return;
         }
+        const html = typeof web.playerHtml === 'function' ? web.playerHtml() : web.playerHtml;
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
-        response.end(request.method === 'HEAD' ? undefined : web.playerHtml);
+        response.end(request.method === 'HEAD' ? undefined : html);
         return;
       }
       if (webRuntimeBundle && !closing && pathname.startsWith('/web-runtime/')) {

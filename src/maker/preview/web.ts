@@ -203,10 +203,11 @@ export class WebPreviewRuntime {
       ]);
       if (this.stopping) throw new Error('CANCELLED');
       const baseHtml = authMode === 'guest' ? injectWebGuestSkipLogin(rawHtml) : rawHtml;
-      const playerHtml = injectWebLiveUiOverlay(baseHtml, {
-        screenOrientation,
-        uiPrefs: readPreviewUiPrefs(),
-      });
+      const renderPlayerHtml = () =>
+        injectWebLiveUiOverlay(baseHtml, {
+          screenOrientation,
+          uiPrefs: readPreviewUiPrefs(),
+        });
       this.preparation = preparation;
       if (this.stopping) throw new Error('CANCELLED');
       const source = String(this.preparation.source_directory);
@@ -225,7 +226,7 @@ export class WebPreviewRuntime {
       const address = webPreviewAddress(project);
       this.assets = await startPreviewAssetServer(source, this.abort.signal, {
         ...address,
-        playerHtml,
+        playerHtml: renderPlayerHtml,
         authMode,
         projectRoot: project,
         enableLiveDev: true,

@@ -1297,34 +1297,53 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
     remember();
   }
   let pillSaveTimer = 0;
+  let pillSaveInFlight = false;
+  let pillSavePending = null;
+  let pillSaveSeq = 0;
+  function flushPillPrefs() {
+    pillSaveTimer = 0;
+    if (pillSaveInFlight || !pillSavePending) return;
+    const payload = pillSavePending;
+    const seq = pillSaveSeq;
+    pillSavePending = null;
+    pillSaveInFlight = true;
+    fetch('/ui-live/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(saved => {
+        if (
+          seq === pillSaveSeq &&
+          !pillSavePending &&
+          saved &&
+          typeof saved.updatedAt === 'number' &&
+          saved.updatedAt >= (prefs.pillUpdatedAt || 0)
+        ) {
+          prefs.pillUpdatedAt = saved.updatedAt;
+          remember();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        pillSaveInFlight = false;
+        if (pillSavePending && !pillSaveTimer) flushPillPrefs();
+      });
+  }
   function persistPillPrefs(immediate) {
     prefs.dock = currentPillDock();
     prefs.pillUpdatedAt = Math.max(Date.now(), (prefs.pillUpdatedAt || 0) + 1);
     remember();
-    const payload = {
+    pillSaveSeq += 1;
+    pillSavePending = {
       pillFolded: Boolean(prefs.folded),
       pillDock: prefs.dock,
       pillY: typeof prefs.y === 'number' && Number.isFinite(prefs.y) ? clamp(prefs.y, 0, 1) : null,
     };
-    const send = () => {
-      pillSaveTimer = 0;
-      fetch('/ui-live/prefs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-        .then(res => (res.ok ? res.json() : null))
-        .then(saved => {
-          if (saved && typeof saved.updatedAt === 'number' && saved.updatedAt >= (prefs.pillUpdatedAt || 0)) {
-            prefs.pillUpdatedAt = saved.updatedAt;
-            remember();
-          }
-        })
-        .catch(() => {});
-    };
     if (pillSaveTimer) clearTimeout(pillSaveTimer);
-    if (immediate) send();
-    else pillSaveTimer = setTimeout(send, 120);
+    if (immediate) flushPillPrefs();
+    else pillSaveTimer = setTimeout(flushPillPrefs, 120);
   }
 
   let popup, popupOwner;
@@ -1443,9 +1462,11 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
       };
     });
     refresh();
+    const initialSeq = pillSaveSeq;
     fetch('/ui-live/prefs')
       .then(res => (res.ok ? res.json() : null))
       .then(remote => {
+        if (pillSaveSeq !== initialSeq || pillSaveInFlight || pillSavePending) return;
         if (applyRemotePillPrefs(remote)) {
           remember();
           refresh();

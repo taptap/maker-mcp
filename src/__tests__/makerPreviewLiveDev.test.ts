@@ -1817,6 +1817,7 @@ describe('Maker preview live UI & hot reload', () => {
       expect(LIVE_UI_OVERLAY_CSS).toContain('#mlui-pill.compact.dock-right');
       expect(LIVE_UI_OVERLAY_CSS).toContain('#mlui-pill.compact.dock-left');
       expect(LIVE_UI_OVERLAY_JS).toContain('/ui-live/prefs');
+      expect(LIVE_UI_OVERLAY_JS).toContain('flushPillPrefs');
       expect(LIVE_UI_OVERLAY_JS).toContain('dockRight');
       expect(LIVE_UI_OVERLAY_JS).toContain('expandLeft');
 
@@ -1827,7 +1828,11 @@ describe('Maker preview live UI & hot reload', () => {
         {
           hostname: '127.0.0.1',
           port: 0,
-          playerHtml: injected,
+          playerHtml: () =>
+            injectWebLiveUiOverlay('<html><head></head><body></body></html>', {
+              screenOrientation: 'landscape',
+              uiPrefs: readPreviewUiPrefs(),
+            }),
           authMode: 'guest',
           projectRoot: root,
           enableLiveDev: true,
@@ -1836,6 +1841,13 @@ describe('Maker preview live UI & hot reload', () => {
       );
       try {
         const origin = new URL(server.url).origin;
+        const firstRedirect = await requestHttp(`${origin}/`);
+        expect(firstRedirect.status).toBe(302);
+        const pagePath = firstRedirect.headers.location!;
+        const pageBefore = await requestHttp(`${origin}${pagePath}`);
+        expect(pageBefore.status).toBe(200);
+        expect(pageBefore.body).toContain('"pillFolded":true');
+
         const getRes = await requestHttp(`${origin}/ui-live/prefs`);
         expect(getRes.status).toBe(200);
         expect(JSON.parse(getRes.body)).toEqual(saved);
@@ -1856,7 +1868,7 @@ describe('Maker preview live UI & hot reload', () => {
         });
         expect(badRes.status).toBe(400);
 
-        // Valid same-origin POST updates user-level prefs
+        // Valid same-origin POST updates user-level prefs and subsequent page loads reflect it immediately
         const postRes = await requestHttp(`${origin}/ui-live/prefs`, {
           method: 'POST',
           headers: {
@@ -1871,6 +1883,11 @@ describe('Maker preview live UI & hot reload', () => {
         expect(updated).toMatchObject({ pillFolded: false, pillDock: 'right', pillY: 0.4 });
         expect(updated.updatedAt).toBeGreaterThan(saved.updatedAt);
         expect(readPreviewUiPrefs()).toEqual(updated);
+
+        const pageAfter = await requestHttp(`${origin}${pagePath}`);
+        expect(pageAfter.status).toBe(200);
+        expect(pageAfter.body).toContain('"pillFolded":false');
+        expect(pageAfter.body).toContain('"pillDock":"right"');
       } finally {
         await server.close();
       }
