@@ -17,6 +17,7 @@ import {
 } from './webRuntime.js';
 import { createLiveDevHub, type LiveDevHub } from './liveDevWatcher.js';
 import { LIVE_UI_OVERLAY_CSS, LIVE_UI_OVERLAY_JS } from './liveUiOverlay.js';
+import { readPreviewUiPrefs, savePreviewUiPrefs } from './uiPrefs.js';
 
 const MAX_LIVE_EDITS_BODY_BYTES = 1024 * 1024;
 // Allow for browsers throttling background tab timers to one poll per minute.
@@ -90,7 +91,7 @@ export class PreviewRestartRequired extends Error {}
 export interface WebPreviewAssetOptions {
   hostname: string;
   port: number;
-  playerHtml: string;
+  playerHtml: string | (() => string);
   authMode: PreviewAuthMode;
   game?: string;
   directConnectParams?: string;
@@ -344,7 +345,7 @@ export async function startPreviewAssetServer(
     }
     const allowLivePost =
       request.method === 'POST' &&
-      ((Boolean(web) && pathname === '/ui-live/leave') ||
+      ((Boolean(web) && (pathname === '/ui-live/leave' || pathname === '/ui-live/prefs')) ||
         (Boolean(web && liveDevHub) &&
           (pathname === '/ui-live/edits' ||
             pathname === '/ui-live/snapshot' ||
@@ -579,6 +580,16 @@ export async function startPreviewAssetServer(
         });
         return;
       }
+      if (!closing && pathname === '/ui-live/prefs') {
+        if (request.method === 'POST') {
+          readJsonBody(4096, (parsed) => {
+            sendJson(savePreviewUiPrefs(parsed));
+          });
+          return;
+        }
+        sendJson(readPreviewUiPrefs());
+        return;
+      }
       if (liveDevHub && !closing && pathname === '/ui-live/edits') {
         if (request.method === 'DELETE') {
           sendJson(liveDevHub.clearEdits());
@@ -612,8 +623,9 @@ export async function startPreviewAssetServer(
           response.writeHead(400).end();
           return;
         }
+        const html = typeof web.playerHtml === 'function' ? web.playerHtml() : web.playerHtml;
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
-        response.end(request.method === 'HEAD' ? undefined : web.playerHtml);
+        response.end(request.method === 'HEAD' ? undefined : html);
         return;
       }
       if (webRuntimeBundle && !closing && pathname.startsWith('/web-runtime/')) {

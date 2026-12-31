@@ -239,65 +239,52 @@ If the user explicitly asks "不提交", "直接构建", or "构建云端版本"
 `maker_build_current_directory` with `confirm_remote_build_without_submit=true`. In that mode, Maker
 MCP builds the committed remote version only and does not auto-open Maker pages.
 
-For push failures, use the returned `classification`, `retryable`, `retry_reason`, and
-`retry_attempts` fields. Temporary 5xx/network/timeout failures may be retried with the Maker build
-tool. Diagnose remote Git errors from the original stderr/stdout, not the classification alone.
-If the cause is unclear, inspect `cloud-status` and, as needed, `cloud-diff` using the same project
-`--target-dir`. If cloud changes need committing to recover the push, use `cloud-commit` once,
-then `git sync` and retry the original Maker submit/build operation. If cloud state is clean or
-the error identifies another cause, address that cause instead of repeatedly syncing or committing.
-When a push is rejected by the cloud, always show the user the original remote error
-(`failure.stderr`/`stdout`) instead of a paraphrase. Only the project owner can `cloud-commit`;
-collaborators should ask the owner (or 塔拉拉 in the Maker web editor) to commit cloud changes.
-If the error looks like a Git lock (`index.lock`, "another git process", "锁"), the usual cause is
-塔拉拉 (the Maker web agent) developing in the cloud at the same time as local work. Tell the user
-this, suggest letting 塔拉拉 finish/stop and commit its cloud changes first, then retry later. Do not
-delete lock files and do not loop `push`/`sync`/`cloud-commit`; the local commit is preserved.
-`cloud_workspace_blocked` means
-the automatic cloud commit did not finish (follow `next_action`); `merge_conflict` means resolve
-`conflict_files`, commit, and retry; `auth` means refreshing PAT;
-`branch_not_allowed` at the push stage means this project remote explicitly rejected the branch; `forbidden_path` means the remote
-pre-receive hook rejected one or more paths/directories and the forbidden pattern from stderr must
-be removed from the unpushed commit before retrying.
+For push failures, inspect `classification`, `retryable`, `retry_reason`, `retry_attempts`, and
+original `stderr`/`stdout`. Temporary 5xx/network/timeout errors may be retried via the build tool.
 
-When a Maker tool output contains `push_recovery`, follow it exactly:
+When a user-requested submit/push/build fails with `cloud_workspace_blocked` or `remote_rejected`,
+**do not pause to ask the user or offer Git choices before running this playbook**:
 
-- Tell the user the local commit is preserved but not yet on Maker remote.
-- Do not ask for permission to run a generic `git push`.
-- Retry with `maker_build_current_directory` for submit and build requests.
-- For `remote_rejected`, diagnose as above; sync when remote commits need merging. Do not create
-  a new branch or PR.
-- If the failure is `merge_conflict`, the merge was already aborted. Explain both sides of each
-  `conflict_files` entry, ask before editing, commit the resolution, then retry.
-- For `branch_not_allowed` at the push stage, report the remote error from `failure.stderr`.
-  If a Maker build is requested, integrate the intended changes into `main` and retry there.
-- If the failure is `forbidden_path`, do not refresh PAT. Read the forbidden pattern in stderr,
-  remove those paths from the unpushed commit while keeping local files, then retry after
-  `git status` is clean for them.
+1. **Two-step check**: run `taptap-maker git cloud-status --target-dir <PROJECT_DIR>` and
+   `taptap-maker git cloud-diff --target-dir <PROJECT_DIR>`.
+2. **Recover directly** (once per path, no blind loops):
+   - Cloud dirty/untracked: run
+     `taptap-maker git cloud-commit --target-dir <PROJECT_DIR> --message "<summary>" --all`
+     (on timeout/`outcomeUnknown`, check `cloud-status` first), then
+     `taptap-maker git sync --target-dir <PROJECT_DIR>`, then retry `maker_build_current_directory`.
+   - Cloud clean & remote ahead (`non-fast-forward`/`fetch first`): run
+     `taptap-maker git sync --target-dir <PROJECT_DIR>`, then retry `maker_build_current_directory`.
+   - `merge_conflict`: compare local and `origin/main` for `conflict_files`, merge safe changes
+     autonomously (e.g. `.gitignore`, config/meta), commit, and retry `maker_build_current_directory`.
+3. **Report only if all paths fail or hit a hard block** (403 non-owner, Git lock / 塔拉拉 concurrent
+   edit, 409 server error, or unknown server rejection). Give the root cause + raw `stderr`/`stdout`
+   without asking the user to pick Git commands.
+
+Hard-block notes: only the owner can `cloud-commit` (collaborators need owner/塔拉拉). Git locks
+(`index.lock`, "another git process", "锁") usually mean 塔拉拉 is editing in the cloud—never delete
+locks or loop `push`/`sync`/`cloud-commit`; report the cause so the user retries after 塔拉拉 stops.
+`auth` means refresh PAT; `branch_not_allowed` means integrate into `main` if a build is requested;
+`forbidden_path` means remove forbidden paths from the unpushed commit (keep local files) and retry.
+
+When `push_recovery` is returned, run the recovery playbook and retry `maker_build_current_directory`
+without creating a new branch or PR. Do not ask for permission to run a generic `git push`. Only
+report the preserved local commit if recovery still fails.
 
 ## Pull And Conflict Handling
 
 To pull, run `taptap-maker git sync --target-dir <PROJECT_DIR>`. It fetches, then fast-forwards or
-merges `origin/main`, and keeps local uncommitted edits. If Git refuses because remote changes touch
-locally edited files, commit the local edits first and sync again. Do not stash or rebase.
+merges `origin/main`, keeping local edits. If remote changes touch locally edited files, commit local
+edits first and sync again (no stash/rebase).
 
-If sync returns `outcome: "conflict"`, the merge was already aborted. The working tree has no
-conflict markers and `git status` will not show `UU`, `AA`, `DU`, or `UD`. Do not look for those
-states.
+On `outcome: "conflict"`, the merge was already aborted (no conflict markers in `git status`):
 
-1. Use `conflictFiles` from the sync JSON. Do not invent paths that are not listed.
-2. For each path, compare the local file with `origin/main` (`git show origin/main:<path>`). The
-   local file is unchanged because the merge was aborted.
-3. Explain both sides and why they conflict, in plain language.
-4. Propose a resolution that keeps the needed parts of both sides.
-5. Ask for confirmation before editing files.
-6. After the user confirms, edit the files, commit the resolution, then run sync again.
+1. Inspect only `conflictFiles` from sync JSON, comparing local with `git show origin/main:<path>`.
+2. Merge clear/safe conflicts directly (e.g. `.gitignore`, config/meta, non-overlapping edits),
+   commit, and re-sync/retry.
+3. Pause with a concise root-cause report only if resolving would risk losing intentional game logic.
 
-If sync returns `outcome: "blocked"` because the merge could not be aborted, stop. Inspect
-`git status` and ask the user; do not sync again and do not treat leftover markers as a normal
-conflict result.
-
-Do not hide unresolved conflicts. Only submit after the listed files are resolved and committed.
+On `outcome: "blocked"` (merge abort failed), inspect `git status` and report the cause; do not
+re-sync or hide unresolved conflicts.
 
 ## User Communication
 

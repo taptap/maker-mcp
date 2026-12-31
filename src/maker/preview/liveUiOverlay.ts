@@ -186,8 +186,47 @@ html.mlui-editing .fab-overlay {
   border-radius: 15px;
   max-width: calc(100vw - 16px);
   animation: mlui-arrive .2s var(--mlui-motion);
+  transition: opacity .18s var(--mlui-motion), padding .18s var(--mlui-motion), border-radius .18s var(--mlui-motion), box-shadow .18s var(--mlui-motion);
 }
-#mlui-pill.compact > :not(.mlui-grip, #mlui-fold) { display:none; }
+#mlui-pill.is-dragging { transition: none; }
+#mlui-pill.compact {
+  flex-direction: column;
+  gap: 4px;
+  opacity: .52;
+  cursor: pointer;
+  animation: none;
+}
+#mlui-pill.compact.mlui-pill-alert { opacity: .94; }
+#mlui-pill.compact:hover,
+#mlui-pill.compact:focus-within { opacity: 1; }
+#mlui-pill.compact.dock-right {
+  left: auto !important;
+  right: 0 !important;
+  border-radius: 11px 0 0 11px;
+  border-right: 0;
+  padding: 6px 3px 6px 5px;
+}
+#mlui-pill.compact.dock-right:hover,
+#mlui-pill.compact.dock-right:focus-within { padding-right: 6px; }
+#mlui-pill.compact.dock-left {
+  left: 0 !important;
+  right: auto !important;
+  border-radius: 0 11px 11px 0;
+  border-left: 0;
+  padding: 6px 5px 6px 3px;
+}
+#mlui-pill.compact.dock-left:hover,
+#mlui-pill.compact.dock-left:focus-within { padding-left: 6px; }
+#mlui-root #mlui-pill.compact > :not(.mlui-dot, #mlui-fold) { display: none !important; }
+#mlui-pill.compact .mlui-dot { margin-top: 1px; }
+#mlui-root #mlui-pill.compact #mlui-fold {
+  width: 20px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 6px;
+}
+#mlui-root #mlui-pill.compact #mlui-fold:hover { background: transparent; }
 .mlui-grip { cursor: grab; touch-action: none; color: var(--mlui-muted); padding: 6px 2px; }
 .mlui-grip:active { cursor: grabbing; }
 #mlui-root button:active:not(:disabled) { transform: scale(.96); }
@@ -1198,6 +1237,8 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
     undo: 'M6 3L2 7l4 4M2 7h7q5 0 5 6', redo: 'M10 3l4 4-4 4M14 7H7q-5 0-5 6',
     text: 'M3 5V3h10v2M8 3v10M6 13h4', image: 'M2 2h12v12H2zM2 12l4-5 4 4 2-2 2 2M11 5h.1',
     more: 'M3 8h.2M8 8h.2M13 8h.2', fold: 'M4 5l4 4 4-4',
+    dockRight: 'M5 4l4 4-4 4M12 3v10', dockLeft: 'M11 4L7 8l4 4M4 3v10',
+    expandLeft: 'M10 4L6 8l4 4', expandRight: 'M6 4l4 4-4 4',
     bars: 'M2 4h12M2 8h8M2 12h12',
     hammer: 'M3 5l4-4h3l5 5-3 3-2-2-7 8-2-2 8-7-2-2-2 2z',
   };
@@ -1229,10 +1270,80 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const rootStyle = document.documentElement.style;
   const prefsKey = 'maker_live_workspace_v2';
-  const prefs = { left: 270, right: 284, hideLeft: false, hideRight: false, folded: false, grid: 10, rulers: true };
+  const prefs = { left: 270, right: 284, hideLeft: false, hideRight: false, folded: false, dock: 'right', pillUpdatedAt: 0, grid: 10, rulers: true };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(prefsKey) || '{}')); } catch {}
   function remember() {
     try { localStorage.setItem(prefsKey, JSON.stringify(prefs)); } catch {}
+  }
+  function currentPillDock() {
+    if (prefs.dock === 'left' || prefs.dock === 'right') return prefs.dock;
+    return prefs.x != null && prefs.x < 0.5 ? 'left' : 'right';
+  }
+  function applyRemotePillPrefs(remote) {
+    if (!remote || typeof remote !== 'object') return false;
+    const remoteTs = typeof remote.updatedAt === 'number' ? remote.updatedAt : 0;
+    const localTs = typeof prefs.pillUpdatedAt === 'number' ? prefs.pillUpdatedAt : 0;
+    if (remoteTs <= 0 || remoteTs < localTs) return false;
+    prefs.folded = Boolean(remote.pillFolded);
+    prefs.dock = remote.pillDock === 'left' ? 'left' : 'right';
+    if (remote.pillY === null) delete prefs.y;
+    else if (typeof remote.pillY === 'number' && Number.isFinite(remote.pillY)) prefs.y = clamp(remote.pillY, 0, 1);
+    if (prefs.dock === 'left' && (prefs.x == null || prefs.x >= 0.5)) prefs.x = 0;
+    else if (prefs.dock === 'right' && prefs.x != null && prefs.x < 0.5) prefs.x = 1;
+    prefs.pillUpdatedAt = remoteTs;
+    return true;
+  }
+  if (applyRemotePillPrefs(window.__MAKER_PREVIEW_META__ && window.__MAKER_PREVIEW_META__.uiPrefs)) {
+    remember();
+  }
+  let pillSaveTimer = 0;
+  let pillSaveInFlight = false;
+  let pillSavePending = null;
+  let pillSaveSeq = 0;
+  function flushPillPrefs() {
+    pillSaveTimer = 0;
+    if (pillSaveInFlight || !pillSavePending) return;
+    const payload = pillSavePending;
+    const seq = pillSaveSeq;
+    pillSavePending = null;
+    pillSaveInFlight = true;
+    fetch('/ui-live/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .then(res => (res.ok ? res.json() : null))
+      .then(saved => {
+        if (
+          seq === pillSaveSeq &&
+          !pillSavePending &&
+          saved &&
+          typeof saved.updatedAt === 'number' &&
+          saved.updatedAt >= (prefs.pillUpdatedAt || 0)
+        ) {
+          prefs.pillUpdatedAt = saved.updatedAt;
+          remember();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        pillSaveInFlight = false;
+        if (pillSavePending && !pillSaveTimer) flushPillPrefs();
+      });
+  }
+  function persistPillPrefs(immediate) {
+    prefs.dock = currentPillDock();
+    prefs.pillUpdatedAt = Math.max(Date.now(), (prefs.pillUpdatedAt || 0) + 1);
+    remember();
+    pillSaveSeq += 1;
+    pillSavePending = {
+      pillFolded: Boolean(prefs.folded),
+      pillDock: prefs.dock,
+      pillY: typeof prefs.y === 'number' && Number.isFinite(prefs.y) ? clamp(prefs.y, 0, 1) : null,
+    };
+    if (pillSaveTimer) clearTimeout(pillSaveTimer);
+    if (immediate) flushPillPrefs();
+    else pillSaveTimer = setTimeout(flushPillPrefs, 120);
   }
 
   let popup, popupOwner;
@@ -1267,12 +1378,21 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
   }
 
   function positionPill() {
-    if (state.editing) return;
-    const maxX = innerWidth - pillEl.offsetWidth - 8;
-    const maxY = innerHeight - pillEl.offsetHeight - 8;
+    if (state.editing || !pillEl) return;
+    const dock = currentPillDock();
+    pillEl.classList.toggle('dock-left', dock === 'left');
+    pillEl.classList.toggle('dock-right', dock === 'right');
+    const maxY = Math.max(8, innerHeight - pillEl.offsetHeight - 8);
+    pillEl.style.top = clamp(prefs.y == null ? 14 : prefs.y * maxY, 8, maxY) + 'px';
+    if (prefs.folded) {
+      pillEl.style.left = '';
+      pillEl.style.right = '';
+      return;
+    }
+    const maxX = Math.max(8, innerWidth - pillEl.offsetWidth - 8);
+    const defaultX = dock === 'left' ? 14 : maxX - 6;
     pillEl.style.right = 'auto';
-    pillEl.style.left = clamp(prefs.x == null ? maxX-6 : prefs.x*maxX,8,maxX)+'px';
-    pillEl.style.top = clamp(prefs.y == null ? 14 : prefs.y*maxY,8,maxY)+'px';
+    pillEl.style.left = clamp(prefs.x == null ? defaultX : prefs.x * maxX, 8, maxX) + 'px';
   }
 
   function trackDrag(handle, begin) {
@@ -1289,35 +1409,70 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
     });
   }
 
+  let togglePillFold;
   function installPill() {
     const grip = el('span',{className:'mlui-grip', title:'拖动悬浮条'},[iconElement('grip')]);
-    const fold = action('fold','','收起工具条',()=>{
-      prefs.folded = !prefs.folded;
-      refresh();
-      remember();
+    const fold = action('dockRight','','缩进到边缘 (Alt+H)', ev => {
+      if (ev) ev.stopPropagation();
+      togglePillFold();
     });
     fold.id = 'mlui-fold';
     function refresh() {
-      pillEl.classList.toggle('compact',prefs.folded);
-      fold.replaceChildren(iconElement(prefs.folded ? 'cursor' : 'fold'));
-      fold.title = prefs.folded ? '展开精调工具条' : '收起工具条';
-      fold.setAttribute('aria-label',fold.title);
+      const dock = currentPillDock();
+      pillEl.classList.toggle('compact', Boolean(prefs.folded));
+      const iconName = prefs.folded
+        ? (dock === 'left' ? 'expandRight' : 'expandLeft')
+        : (dock === 'left' ? 'dockLeft' : 'dockRight');
+      fold.replaceChildren(iconElement(iconName));
+      fold.title = prefs.folded ? '展开预览工具条 (Alt+H)' : '缩进到边缘 (Alt+H)';
+      fold.setAttribute('aria-label', fold.title);
+      fold.setAttribute('aria-expanded', String(!prefs.folded));
+      pillEl.title = prefs.folded ? '点击展开预览工具条 (Alt+H)' : '';
       positionPill();
     }
+    togglePillFold = () => {
+      if (prefs.folded) {
+        prefs.folded = false;
+      } else {
+        closePopup();
+        prefs.folded = true;
+      }
+      refresh();
+      persistPillPrefs(true);
+    };
+    pillEl.addEventListener('click', ev => {
+      if (!prefs.folded) return;
+      if (ev.target === fold || fold.contains(ev.target)) return;
+      togglePillFold();
+    });
     pillEl.prepend(grip);
     pillEl.appendChild(fold);
     trackDrag(grip, start=>{
       const r = pillEl.getBoundingClientRect();
+      pillEl.classList.add('is-dragging');
       return (e,end)=>{
         const x = r.left+e.clientX-start.clientX, y = r.top+e.clientY-start.clientY;
-        const dock = (p,max)=>p<25 ? 0 : p>max-25 ? 1 : p/max;
-        prefs.x = dock(x,Math.max(1,innerWidth-r.width-8));
-        prefs.y = dock(y,Math.max(1,innerHeight-r.height-8));
-        positionPill();
-        if (end) remember();
+        const dockRatio = (p,max)=>p<25 ? 0 : p>max-25 ? 1 : p/max;
+        prefs.x = dockRatio(x,Math.max(1,innerWidth-r.width-8));
+        prefs.y = dockRatio(y,Math.max(1,innerHeight-r.height-8));
+        prefs.dock = prefs.x < 0.5 ? 'left' : 'right';
+        if (end) pillEl.classList.remove('is-dragging');
+        refresh();
+        if (end) persistPillPrefs(false);
       };
     });
     refresh();
+    const initialSeq = pillSaveSeq;
+    fetch('/ui-live/prefs')
+      .then(res => (res.ok ? res.json() : null))
+      .then(remote => {
+        if (pillSaveSeq !== initialSeq || pillSaveInFlight || pillSavePending) return;
+        if (applyRemotePillPrefs(remote)) {
+          remember();
+          refresh();
+        }
+      })
+      .catch(() => {});
   }
 
   let mobilePanel = '', focusMode = false;
@@ -1755,6 +1910,9 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
     if (pillDot) {
       pillDot.className = dotCls;
       pillDot.title = title;
+    }
+    if (pillEl) {
+      pillEl.classList.toggle('mlui-pill-alert', kind === 'warn' || kind === 'err');
     }
     if (pillLabel && label) {
       pillLabel.textContent = label;
@@ -4074,6 +4232,11 @@ export const LIVE_UI_OVERLAY_JS = `(() => {
     if (ev.altKey && (ev.key === 'u' || ev.key === 'U')) {
       ev.preventDefault();
       setEditing(!state.editing);
+      return;
+    }
+    if (ev.altKey && (ev.key === 'h' || ev.key === 'H') && !state.editing) {
+      ev.preventDefault();
+      if (typeof togglePillFold === 'function') togglePillFold();
       return;
     }
     const key=ev.key.toLowerCase();

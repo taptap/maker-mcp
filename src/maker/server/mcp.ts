@@ -4792,11 +4792,11 @@ function pushRecoveryUserMessage(failure?: MakerGitFailure): string {
     case 'remote_transient':
       return '本地提交已经保留，但还没推送到 Maker 远端；远端临时异常恢复后，直接重试 Maker 提交/构建工具即可。';
     case 'cloud_workspace_blocked':
-      return '本地提交已经保留，但 Maker 云端工作区有未提交改动，推送被拒绝且自动修复未完成；请把 failure 中的远端报错原文告诉用户，按 failure.next_action 处理（若疑似 Git 锁，多半是塔拉拉在云端同时开发，建议让塔拉拉先处理），再重试 Maker 提交/构建工具。';
+      return '本地提交已保留，但云端工作区有未提交改动导致推送被拒且自动恢复未完成。请先直接按 failure.next_action 执行两步查（cloud-status / cloud-diff）并按预案自动恢复重试，不要先停下来询问用户；仅当预案失败或命中权限/Git锁（如塔拉拉并发编辑）时，再将分析出的原因与远端报错原文告知用户。';
     case 'merge_conflict':
-      return '本地提交已经保留；合并 Maker 远端 main 时有冲突，已自动取消合并。请按 failure.conflict_files 处理冲突后，再重试 Maker 提交/构建工具。';
+      return '本地提交已保留；合并 Maker 远端 main 时有冲突，已自动取消合并。请先读取 failure.conflict_files 两侧版本自主完成合并、提交并重试 Maker 提交/构建工具，不要先让用户做选择；仅当确实无法自主判断或重试仍失败时再说明具体原因。';
     default:
-      return '本地提交已经保留，但还没推送到 Maker 远端；请先按 failure.next_action 修复原因，再重试 Maker 提交/构建工具。';
+      return '本地提交已保留，但还没推送到 Maker 远端；请先按 failure.next_action 的预案自查并尝试恢复重试，不要直接把报错抛给用户，预案均失败后再把分析出的明确原因与远端报错告知用户。';
   }
 }
 
